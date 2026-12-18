@@ -1,32 +1,14 @@
 # Changelog
 
-All notable changes to Freefall are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+## 0.3.0 · 2026-12-18
 
-## Unreleased
+First public release of the independent Windows port of [Freefall for macOS](https://github.com/kendrekaran/glide/tree/2df7425d029dea0593d483234bd45fa444cb2ef6).
 
-## 0.1.0 - 2026-12-15
+- Rebuilt the command bar, tray app, settings and overlays with C#, .NET 10 and WPF.
+- Added Windows UI Automation for reading controls and Win32 input for mouse and keyboard actions.
+- Added ChatGPT sign-in through the Codex CLI alongside OpenAI, OpenRouter and Groq API providers.
+- Added a connection test, model selection, progress feedback, pause on user activity and double-Escape cancellation.
+- Added Windows DPAPI storage for saved keys, screenshot options and checks for common sensitive actions.
+- Included a self-contained Windows x64 build and a stdio MCP server for trusted clients.
 
-First public release.
-
-### Added
-
-- Menu-bar app with a command bar (⌃⌥Space by default) for typed and spoken instructions.
-- Real-time agent loop: observe the frontmost app, send it to the model, and run each command the moment its line arrives while the reply is still streaming.
-- Line-based action language: `click`, `move`, `drag`, `scroll`, `type`, `set`, `key`, `open`, `wait`, `look`, `say`, `confirm`, `done`, and on-screen drawings (`circle`, `arrow`, `box`, `highlight`, `note`, `draw`, `clear`).
-- Steering mid-task, double-Escape stop, and automatic pause when you use the mouse or keyboard.
-- "Show me" answers with drawings on screen instead of clicks.
-- Perception from the accessibility tree, with screenshots from a warm ScreenCaptureKit stream when the element list isn't enough.
-- Voice input that sends at each short pause, and optional spoken replies.
-- Model backends:
-  - Claude Code CLI, using your Claude subscription, with a warm process and a standby.
-  - Anthropic Messages API format: MiniMax, DeepSeek, Kimi (Moonshot), OpenRouter, Anthropic API and any other Anthropic-compatible endpoint.
-  - OpenAI Chat Completions format: OpenAI, Google Gemini, Groq, LM Studio and any other OpenAI-compatible endpoint.
-  - Ollama's native API for local models.
-- Settings for the AI provider: API key, model, base URL, Refresh models and Test connection.
-- Model menu in the command bar listing Claude Code models and configured API models.
-- API keys stored in the macOS Keychain, never logged.
-- Thinking turned off where providers allow it, with an automatic fallback for models that reject the setting.
-- Safety layers: model-written `confirm`, a model-independent risk gate for send, buy and delete actions, approval for password fields and guarded shortcuts, password fields never read, and on-screen text treated as data.
-- Debug modes: `--bench`, `--dry-run`, `--run-task` (one real task with confirmations declined and a 120 s timeout), `--list-models`, `--dump-screen`, `--panel-snapshot` and `--version`, with `--model <id>` and `--base-url <url>` options and `FREEFALL_<PRESET>_API_KEY` key overrides.
-- Unit tests for the core logic, with a stub HTTP server and a fake Claude Code CLI, so tests need no network or keys.
-- Build and signing scripts, CI, and project documentation.
+The [original macOS changelog](https://github.com/kendrekaran/glide/blob/2df7425d029dea0593d483234bd45fa444cb2ef6/CHANGELOG.md) records the upstream history.

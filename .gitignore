@@ -1,17 +1,29 @@
-# SwiftPM and Xcode
+# Build outputs and local state
+.cache/
+build/
+bin/
+obj/
+data/
+*.user
+*.suo
+
+# SwiftPM and Xcode (legacy upstream)
 .build/
 .swiftpm/
 *.xcodeproj
 xcuserdata/
 DerivedData/
 
-# App bundle and icon cache from scripts/build_app.sh
-build/
-
 # Secrets: never commit API keys
 .env
 .env.*
 *.key
 
-# macOS
+# OS
 .DS_Store
+Thumbs.db
+
+# User-specific credentials and local demo material
+*.dpapi
+/Cropped_Screenshot.png
+/Freefall_Demo.pptx

@@ -26,17 +26,16 @@ Security problems: please don't open an issue; see SECURITY.md.
 **Setup**
 
 - Freefall version or commit:
-- macOS version and Mac (Apple Silicon or Intel):
-- AI provider (Claude Code, MiniMax, DeepSeek, Kimi, OpenRouter, Anthropic API, OpenAI, Gemini, Groq, Ollama, LM Studio, custom):
-- Model (as shown in Settings, e.g. `moonshotai/kimi-k3` on OpenRouter):
-- Custom base URL, if any (host only):
+- Windows version, display count and scaling:
+- AI provider (Codex CLI, OpenAI, OpenRouter or Groq):
+- Model as shown in Settings:
+- Codex CLI version, if applicable:
 - App you were controlling:
 - Screenshots setting (Auto, Always, Never):
 
 **Error message or output**
 
-<!-- The message shown in the command bar or by Settings > Test connection. For model problems, the output of
-`swift run Freefall --dry-run "<your instruction>"` helps a lot. -->
+<!-- Include the error from Settings > Test connection. Remove secrets and private window contents. -->
 
 ```
 ```

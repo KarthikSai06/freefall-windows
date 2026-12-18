@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <NuGetAudit>false</NuGetAudit>
+    <Deterministic>true</Deterministic>
+    <FreefallBuildRoot Condition="'$(FreefallBuildRoot)' == ''">$(MSBuildThisFileDirectory)build</FreefallBuildRoot>
+    <BaseIntermediateOutputPath>$(FreefallBuildRoot)\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(FreefallBuildRoot)\bin\$(MSBuildProjectName)\</BaseOutputPath>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

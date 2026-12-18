@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>FreefallCore.Tests</RootNamespace>
+    <AssemblyName>FreefallCore.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FreefallCore\FreefallCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Fixtures\fake-claude.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Fixtures\fake-codex.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
