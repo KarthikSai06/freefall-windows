@@ -15,7 +15,7 @@ namespace Freefall.App;
 
 public static class Program
 {
-    public const string Version = "0.3.0";
+    public const string Version = "0.4.1";
 
     [STAThread]
     public static int Main(string[] args)
@@ -53,14 +53,20 @@ public static class Program
                 .GetAwaiter().GetResult();
         }
 
-        if (opts.HasFlag("--check-codex"))
+        bool vision = opts.HasFlag("--check-agy-vision");
+        if (opts.HasFlag("--check-codex") || opts.HasFlag("--check-agy") || vision)
         {
             var settings = AppSettings.Shared;
             try
             {
-                string model = opts.ModelId ?? (settings.IsCodexSelected ? settings.Model : "codex");
-                Console.WriteLine(CodexCLI.TestConnectionAsync(settings.CodexPath, model, settings.Effort)
-                    .GetAwaiter().GetResult());
+                bool agy = vision || opts.HasFlag("--check-agy");
+                string model = opts.ModelId ?? (agy
+                    ? settings.IsAntigravitySelected ? settings.Model : "agy"
+                    : settings.IsCodexSelected ? settings.Model : "codex");
+                var check = vision ? AntigravityVisionCheck.RunAsync(settings.AntigravityPath, model)
+                    : agy ? AntigravityCLI.TestConnectionAsync(settings.AntigravityPath, model)
+                    : CodexCLI.TestConnectionAsync(settings.CodexPath, model, settings.Effort);
+                Console.WriteLine(check.GetAwaiter().GetResult());
                 return 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
@@ -149,7 +155,7 @@ public static class Program
 
         if (args.Length != 0)
         {
-            Console.Error.WriteLine("Choose --version, --check-codex, --list-models, --dry-run, --run-task, --dump-screen, --screenshot, --act, --bench, --mcp or --panel-snapshot.");
+            Console.Error.WriteLine("Choose --version, --check-codex, --check-agy, --check-agy-vision, --list-models, --dry-run, --run-task, --dump-screen, --screenshot, --act, --bench, --mcp or --panel-snapshot.");
             return 2;
         }
 
@@ -220,13 +226,14 @@ public static class Program
             settings, keys, perms, () => new ClaudeStatus { Detail = "Not checked in snapshot" }, () => { }, autosaveBounds: false);
         foreach (var preset in ModelPreset.All)
             settingsWin.DebugSnapshot($"{prefix}-settings-{preset.Id}.png", AppSettings.MakeModelId(preset.Id, preset.DefaultModel));
+        settingsWin.DebugSnapshot($"{prefix}-settings-agy.png", "agy");
         settingsWin.DebugSnapshot($"{prefix}-settings-codex.png", "codex");
 
         using var onboarding = new OnboardingWindowController(
             settings, keys, perms, () => new ClaudeStatus { Detail = "Not checked in snapshot" }, () => { });
         onboarding.DebugSnapshot($"{prefix}-onboarding.png", AppSettings.MakeModelId("openai", ModelPreset.OpenAI.DefaultModel));
 
-        Console.WriteLine($"Wrote 7 panel snapshots with prefix {prefix}");
+        Console.WriteLine($"Wrote 8 panel snapshots with prefix {prefix}");
         return 0;
     }
 }

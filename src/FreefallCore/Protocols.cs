@@ -47,6 +47,7 @@ public sealed record AgentSettings
     public ScreenshotPolicy ScreenshotPolicy { get; init; } = ScreenshotPolicy.Auto;
     public string CustomInstructions { get; init; } = "";
     public string ClaudePath { get; init; } = "";
+    public string AntigravityPath { get; init; } = "";
     public string CodexPath { get; init; } = "";
     public int SettleDelayMs { get; init; } = 120;
     public int SparseElementThreshold { get; init; } = 12;

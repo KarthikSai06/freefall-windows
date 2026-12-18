@@ -9,14 +9,10 @@ internal static class ProviderSetup
     public static string? SetupHint(
         AppSettings settings,
         APIKeyStore apiKeys,
-        ClaudeStatus codex)
+        ClaudeStatus cli)
     {
-        if (settings.IsCodexSelected)
-        {
-            if (!codex.IsInstalled)
-                return "Install Codex CLI or choose an API provider in Settings.";
-            return codex.CanLaunch ? null : codex.Detail ?? "Check Codex CLI in Settings.";
-        }
+        if (settings.IsCliSelected)
+            return cli.CanLaunch ? null : cli.Detail ?? $"Check {settings.SelectedCliTitle} in Settings.";
 
         var preset = settings.ApiPreset;
         if (preset is null) return "Choose a provider in Settings.";

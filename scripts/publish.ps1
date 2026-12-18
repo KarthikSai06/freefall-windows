@@ -25,5 +25,19 @@ Copy-Item -LiteralPath (Join-Path $repo "docs\QUICKSTART.md") -Destination $dest
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = Join-Path $release "Freefall-Windows-x64.zip"
 [System.IO.Compression.ZipFile]::CreateFromDirectory($dest, $zip, [System.IO.Compression.CompressionLevel]::Fastest, $true)
-Write-Host (Join-Path $dest "Freefall.exe")
-Write-Host $zip
+# Publish separately so the standalone EXE can be downloaded without the folder's DLLs.
+$standalone = Join-Path $release "standalone"
+dotnet publish (Join-Path $repo "src\Freefall\Freefall.csproj") -c Release -r win-x64 --self-contained true -m:1 -p:UseSharedCompilation=false -p:DebugType=None -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o $standalone
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$exe = Join-Path $standalone "Freefall.exe"
+$extra = Get-ChildItem -LiteralPath $standalone -File -Recurse | Where-Object { $_.FullName -ne $exe }
+if ($extra) { throw "Unexpected standalone dependencies: $($extra.Name -join ', ')" }
+
+foreach ($asset in @($exe, $zip)) {
+    $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
+    $line = "$digest  $(Split-Path -Leaf $asset)"
+    Set-Content -LiteralPath "$asset.sha256" -Value $line -Encoding ascii
+    Write-Host $asset
+    Write-Host "$asset.sha256"
+}

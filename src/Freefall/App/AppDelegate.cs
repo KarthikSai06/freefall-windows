@@ -76,7 +76,7 @@ public sealed class AppDelegate : IPanelDelegate, IDisposable
     private OnboardingWindowController? _onboarding;
     private GlobalHotKey? _hotKey;
     private int _statusRequest;
-    private ClaudeStatus _codexStatus = new();
+    private ClaudeStatus _cliStatus = new();
     private string? _detectedCodexPath;
     private Task? _codexLookupTask;
     private CancellationTokenSource? _settingsDebounceCts;
@@ -103,7 +103,11 @@ public sealed class AppDelegate : IPanelDelegate, IDisposable
         _uiFanout = new AgentUiFanout(_panel, _speaker, _speech);
 
         _session = new ModelSessionRouter(
-            selectBackend: () => _settings.IsCodexSelected ? SessionBackend.Codex : SessionBackend.Http,
+            selectBackend: () => _settings.IsAntigravitySelected ? SessionBackend.Antigravity :
+                _settings.IsCodexSelected ? SessionBackend.Codex : SessionBackend.Http,
+            makeAntigravity: () => new AntigravitySession(() =>
+                AntigravityCLI.Locate(_settings.AntigravityPath) is { } exe
+                    ? AntigravityCLI.MakeLaunchConfig(_settings.Model, _settings.CustomInstructions, exe) : null),
             makeCodex: () => new CodexSession(() => MakeCodexLaunchConfig()),
             makeHttp: () => new HTTPModelSession(() => MakeHttpSessionConfig()));
 
@@ -134,7 +138,7 @@ public sealed class AppDelegate : IPanelDelegate, IDisposable
             _settings,
             _apiKeys,
             _permissions,
-            () => _codexStatus,
+            () => _cliStatus,
             () => _ = RefreshSetupAsync());
 
         _settings.PropertyChanged += OnSettingsChanged;
@@ -172,7 +176,7 @@ public sealed class AppDelegate : IPanelDelegate, IDisposable
             _settings,
             _apiKeys,
             _permissions,
-            () => _codexStatus,
+            () => _cliStatus,
             () => _ = RefreshSetupAsync())
         {
             OnFinish = () =>
@@ -372,10 +376,12 @@ public sealed class AppDelegate : IPanelDelegate, IDisposable
     {
         _lastSetupRefresh = DateTimeOffset.UtcNow;
         int request = ++_statusRequest;
-        var status = await CodexCLI.StatusAsync(_settings.CodexPath);
+        var status = _settings.IsAntigravitySelected
+            ? await AntigravityCLI.StatusAsync(_settings.AntigravityPath)
+            : _settings.IsCodexSelected ? await CodexCLI.StatusAsync(_settings.CodexPath) : new ClaudeStatus();
         if (_disposed || request != _statusRequest) return;
-        _codexStatus = status;
-        _panel.SetSetupHint(ProviderSetup.SetupHint(_settings, _apiKeys, _codexStatus));
+        _cliStatus = status;
+        _panel.SetSetupHint(ProviderSetup.SetupHint(_settings, _apiKeys, _cliStatus));
         _settingsWindow.RefreshCliStatus();
         _onboarding?.RefreshStatus();
     }
@@ -385,12 +391,12 @@ public sealed class AppDelegate : IPanelDelegate, IDisposable
         if (DateTimeOffset.UtcNow - _lastSetupRefresh > TimeSpan.FromSeconds(5))
             _ = RefreshSetupAsync();
         else
-            _panel.SetSetupHint(ProviderSetup.SetupHint(_settings, _apiKeys, _codexStatus));
+            _panel.SetSetupHint(ProviderSetup.SetupHint(_settings, _apiKeys, _cliStatus));
     }
 
     private void OnKeysChanged()
     {
-        _panel.SetSetupHint(ProviderSetup.SetupHint(_settings, _apiKeys, _codexStatus));
+        _panel.SetSetupHint(ProviderSetup.SetupHint(_settings, _apiKeys, _cliStatus));
         _onboarding?.RefreshStatus();
     }
 
@@ -405,11 +411,18 @@ public sealed class AppDelegate : IPanelDelegate, IDisposable
 
         if (e.PropertyName is nameof(AppSettings.Model) or nameof(AppSettings.Effort) or
             nameof(AppSettings.CustomInstructions) or
-            nameof(AppSettings.CodexPath) or
+            nameof(AppSettings.CodexPath) or nameof(AppSettings.AntigravityPath) or
             nameof(AppSettings.ProviderBaseUrls) or nameof(AppSettings.ProviderImageModes))
         {
+            if (e.PropertyName is nameof(AppSettings.Model) or nameof(AppSettings.CodexPath) or nameof(AppSettings.AntigravityPath))
+            {
+                ++_statusRequest;
+                _cliStatus = new ClaudeStatus { Detail = $"Checking {_settings.SelectedCliTitle}…" };
+                _settingsWindow.RefreshCliStatus();
+                _onboarding?.RefreshStatus();
+            }
             _panel.SetModel(_settings.Model);
-            _panel.SetSetupHint(ProviderSetup.SetupHint(_settings, _apiKeys, _codexStatus));
+            _panel.SetSetupHint(ProviderSetup.SetupHint(_settings, _apiKeys, _cliStatus));
             _settingsDebounceCts?.Cancel();
             _settingsDebounceCts?.Dispose();
             var cts = new CancellationTokenSource();
@@ -419,7 +432,7 @@ public sealed class AppDelegate : IPanelDelegate, IDisposable
                 await Task.Delay(600, cts.Token);
                 if (cts.IsCancellationRequested) return;
                 _agent.SettingsChanged();
-                if (_settings.IsCodexSelected) await RefreshSetupAsync();
+                if (_settings.IsCliSelected) await RefreshSetupAsync();
             }
             catch (OperationCanceledException) { }
         }

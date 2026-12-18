@@ -12,15 +12,7 @@ namespace FreefallCore;
 /// Launch configuration for a per-turn <c>codex exec --json</c>
 /// Codex CLI session.
 /// </summary>
-public sealed record CodexLaunchConfig
-{
-    public required string ExecutablePath { get; init; }
-    public string Model { get; init; } = "";
-    public string Effort { get; init; } = "low";
-    public string SystemPrompt { get; init; } = "";
-    public string WorkingDirectory { get; init; } = "";
-    public IReadOnlyDictionary<string, string>? Environment { get; init; }
-}
+public sealed record CodexLaunchConfig : CliLaunchConfig;
 
 /// <summary>
 /// Locates the Codex CLI (<c>codex.exe</c> / <c>codex</c>), verifies availability,
@@ -274,24 +266,7 @@ public static class CodexCLI
         var config = MakeLaunchConfig(modelId, effort, "", exe);
         // Exercise the real session and response decoder without observing a screen or executing actions.
         using var session = new CodexSession(() => config);
-        var completion = new TaskCompletionSource<TurnResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        session.EventHandler = ev =>
-        {
-            if (ev is ClaudeEvent.Result result) completion.TrySetResult(result.TurnResult);
-        };
-        session.Send("<user>Connection check. Do not use any tools. Reply with just the two commands " +
-            "say \"FREEFALL_OK\" and done, on separate lines.</user>", null);
-        TurnResult response;
-        try { response = await completion.Task.WaitAsync(TimeSpan.FromSeconds(75), ct).ConfigureAwait(false); }
-        catch (TimeoutException)
-        {
-            throw new TimeoutException("Codex timed out. Check your connection and run codex login if needed.");
-        }
-        if (response.IsError)
-            throw new InvalidOperationException(response.Text ?? "Codex failed to respond. Check codex login.");
-        if (response.Text?.Contains("FREEFALL_OK", StringComparison.Ordinal) != true)
-            throw new InvalidOperationException("Codex replied without the expected confirmation. Try the default model.");
-        return "Connected to Codex CLI. No API key needed.";
+        return await session.CheckConnectionAsync(ct).ConfigureAwait(false);
     }
 
     public static async Task<string> AvailableModelsAsync(string path, CancellationToken ct = default)

@@ -21,16 +21,11 @@ internal static class DryRun
         string modelId = opts.ModelId ?? settings.Model;
 
         IClaudeSessioning session;
-        if (CodexCLI.IsCodexModel(modelId))
+        if (AntigravityCLI.IsAntigravityModel(modelId) || CodexCLI.IsCodexModel(modelId))
         {
-            var codexPath = await CodexCLI.ResolveAsync(settings.CodexPath);
-            if (codexPath is null)
-            {
-                Console.Error.WriteLine("error: Codex CLI (codex) not found. Specify --model <provider>/<model> or install codex.");
-                return 2;
-            }
-            Console.WriteLine($"model: {modelId} via Codex CLI ({codexPath})\n");
-            session = new CodexSession(() => CodexCLI.MakeLaunchConfig(modelId, settings.Effort, settings.CustomInstructions, codexPath));
+            var cli = await DebugCommands.CreateCliAsync(modelId, settings);
+            if (cli is null) return 2;
+            session = cli;
         }
         else if (AppSettings.ParseModelId(modelId) is not null)
         {
@@ -45,7 +40,7 @@ internal static class DryRun
         }
         else
         {
-            Console.Error.WriteLine("Unknown model. Use codex, openai/<model>, openrouter/<model> or groq/<model>.");
+            Console.Error.WriteLine("Unknown model. Use codex, agy, openai/<model>, openrouter/<model> or groq/<model>.");
             return 2;
         }
 
@@ -62,7 +57,8 @@ internal static class DryRun
         {
             agent.Submit(instruction, InputSource.Typed);
             long start = Stopwatch.GetTimestamp();
-            while (Stopwatch.GetElapsedTime(start).TotalSeconds < 60.0)
+            int limit = session is AntigravitySession ? 145 : 60;
+            while (Stopwatch.GetElapsedTime(start).TotalSeconds < limit)
             {
                 if (!agent.Phase.IsBusy) break;
                 await Task.Delay(100);
@@ -70,7 +66,7 @@ internal static class DryRun
             if (agent.Phase.IsBusy)
             {
                 agent.Stop();
-                Console.Error.WriteLine("Dry run timed out after 60 seconds.");
+                Console.Error.WriteLine($"Dry run timed out after {limit} seconds.");
                 return 3;
             }
             return agent.Phase is AgentPhase.Error ? 1 : 0;

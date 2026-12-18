@@ -17,7 +17,7 @@ public sealed class DebugOptions
 {
     public static readonly string[] ModeFlags =
     {
-        "--bench", "--list-models", "--dry-run", "--run-task",
+        "--check-codex", "--check-agy", "--check-agy-vision", "--bench", "--list-models", "--dry-run", "--run-task",
         "--dump-screen", "--panel-snapshot", "--screenshot", "--act"
     };
 
@@ -31,7 +31,7 @@ public sealed class DebugOptions
         _args = args;
         ModelId = ValueAfter("--model", args);
         if (HasFlag("--model") && !AppSettings.IsSupportedModel(ModelId))
-            Problem = "Use --model codex, openai/<model>, openrouter/<model> or groq/<model>.";
+            Problem = "Use --model codex, agy, openai/<model>, openrouter/<model> or groq/<model>.";
         if (HasFlag("--base-url") && ValueAfter("--base-url", args) is null)
             Problem = "--base-url requires a URL.";
         if (ValueAfter("--base-url", args) is { } rawBase)
@@ -107,6 +107,22 @@ public sealed class DebugOptions
 
 internal static class DebugCommands
 {
+    internal static async Task<IClaudeSessioning?> CreateCliAsync(string model, AppSettings settings)
+    {
+        bool agy = AntigravityCLI.IsAntigravityModel(model);
+        string title = agy ? "Antigravity CLI (agy)" : "Codex CLI (codex)";
+        var path = agy ? await AntigravityCLI.ResolveAsync(settings.AntigravityPath)
+            : await CodexCLI.ResolveAsync(settings.CodexPath);
+        if (path is null)
+        {
+            Console.Error.WriteLine($"Could not find {title}. Check its path in Settings.");
+            return null;
+        }
+        Console.WriteLine($"model: {model} via {title} ({path})");
+        return agy ? new AntigravitySession(() => AntigravityCLI.MakeLaunchConfig(model, settings.CustomInstructions, path))
+            : new CodexSession(() => CodexCLI.MakeLaunchConfig(model, settings.Effort, settings.CustomInstructions, path));
+    }
+
     public static async Task<int> RunListModelsAsync(DebugOptions opts, string[] args, AppSettings settings, APIKeyStore keys)
     {
         if (opts.Problem is not null)
@@ -117,11 +133,13 @@ internal static class DebugCommands
 
         string target = DebugOptions.ValueAfter("--list-models", args) ?? settings.Model;
         string prefix = target.Contains('/') ? target[..target.IndexOf('/')] : target;
-        if (CodexCLI.IsCodexModel(target))
+        if (AntigravityCLI.IsAntigravityModel(target) || CodexCLI.IsCodexModel(target))
         {
             try
             {
-                Console.WriteLine(await CodexCLI.AvailableModelsAsync(settings.CodexPath));
+                Console.WriteLine(AntigravityCLI.IsAntigravityModel(target)
+                    ? await AntigravityCLI.AvailableModelsAsync(settings.AntigravityPath)
+                    : await CodexCLI.AvailableModelsAsync(settings.CodexPath));
                 return 0;
             }
             catch (Exception ex)
@@ -133,7 +151,7 @@ internal static class DebugCommands
         var preset = ModelPreset.Preset(prefix);
         if (preset is null)
         {
-            Console.Error.WriteLine($"Unknown provider {prefix}. Providers: codex, {string.Join(", ", ModelPreset.All.Select(p => p.Id))}");
+            Console.Error.WriteLine($"Unknown provider {prefix}. Providers: codex, agy, {string.Join(", ", ModelPreset.All.Select(p => p.Id))}");
             return 2;
         }
 
@@ -228,16 +246,11 @@ internal static class DebugCommands
         string modelId = opts.ModelId ?? settings.Model;
         IClaudeSessioning session;
 
-        if (CodexCLI.IsCodexModel(modelId))
+        if (AntigravityCLI.IsAntigravityModel(modelId) || CodexCLI.IsCodexModel(modelId))
         {
-            var codexResolved = await CodexCLI.ResolveAsync(settings.CodexPath);
-            if (codexResolved is null)
-            {
-                Console.Error.WriteLine("error: Codex CLI (codex) not found. Specify --model <provider>/<model> or install codex.");
-                return 2;
-            }
-            Console.WriteLine($"model: {modelId} via Codex CLI ({codexResolved})");
-            session = new CodexSession(() => CodexCLI.MakeLaunchConfig(modelId, settings.Effort, settings.CustomInstructions, codexResolved));
+            var cli = await DebugCommands.CreateCliAsync(modelId, settings);
+            if (cli is null) return 2;
+            session = cli;
         }
         else if (AppSettings.ParseModelId(modelId) is not null)
         {
@@ -252,7 +265,7 @@ internal static class DebugCommands
         }
         else
         {
-            Console.Error.WriteLine("Unknown model. Use codex, openai/<model>, openrouter/<model> or groq/<model>.");
+            Console.Error.WriteLine("Unknown model. Use codex, agy, openai/<model>, openrouter/<model> or groq/<model>.");
             return 2;
         }
 
@@ -275,7 +288,8 @@ internal static class DebugCommands
             agent.Submit(instruction, InputSource.Typed);
 
             long started = Stopwatch.GetTimestamp();
-            while (Stopwatch.GetElapsedTime(started).TotalSeconds < 120.0)
+            int limit = session is AntigravitySession ? 300 : 120;
+            while (Stopwatch.GetElapsedTime(started).TotalSeconds < limit)
             {
                 if (!agent.Phase.IsBusy) break;
                 await Task.Delay(100);
@@ -299,7 +313,7 @@ internal static class DebugCommands
             if (agent.Phase.IsBusy)
             {
                 agent.Stop();
-                Console.Error.WriteLine("error: timed out after 120 s");
+                Console.Error.WriteLine($"error: timed out after {limit} s");
                 return 3;
             }
 

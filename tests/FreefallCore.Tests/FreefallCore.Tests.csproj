@@ -10,6 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="Fixtures\fake-claude.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Fixtures\fake-agy.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Fixtures\fake-codex.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

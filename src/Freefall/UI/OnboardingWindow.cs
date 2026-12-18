@@ -20,7 +20,7 @@ public sealed class OnboardingWindowController : IDisposable
     private readonly AppSettings _settings;
     private readonly APIKeyStore _apiKeys;
     private readonly IPermissionsProviding _permissions;
-    private readonly Func<ClaudeStatus> _codexStatusProvider;
+    private readonly Func<ClaudeStatus> _cliStatusProvider;
     private readonly Action _recheckCli;
 
     private Window? _window;
@@ -36,13 +36,13 @@ public sealed class OnboardingWindowController : IDisposable
         AppSettings settings,
         APIKeyStore apiKeys,
         IPermissionsProviding permissions,
-        Func<ClaudeStatus> codexStatusProvider,
+        Func<ClaudeStatus> cliStatusProvider,
         Action recheckCli)
     {
         _settings = settings;
         _apiKeys = apiKeys;
         _permissions = permissions;
-        _codexStatusProvider = codexStatusProvider;
+        _cliStatusProvider = cliStatusProvider;
         _recheckCli = recheckCli;
     }
 
@@ -56,7 +56,7 @@ public sealed class OnboardingWindowController : IDisposable
 
     public void RefreshStatus()
     {
-        if (_settings.IsCodexSelected || _providerCombo?.SelectedValue as string != _settings.SelectedProviderId)
+        if (_settings.IsCliSelected || _providerCombo?.SelectedValue as string != _settings.SelectedProviderId)
             RefreshAI();
         else
             UpdateStartEnabled();
@@ -137,6 +137,7 @@ public sealed class OnboardingWindowController : IDisposable
         var items = new List<KeyValuePair<string, string>>
         {
             new(AppSettings.CodexProviderId, "Codex CLI"),
+            new(AppSettings.AntigravityProviderId, "Antigravity CLI"),
         };
         foreach (var p in ModelPreset.All) items.Add(new(p.Id, p.Title));
 
@@ -277,14 +278,14 @@ public sealed class OnboardingWindowController : IDisposable
 
         _aiStepBody.Children.Clear();
         var preset = _settings.ApiPreset;
-        if (_settings.IsCodexSelected)
+        if (_settings.IsCliSelected)
         {
-            var st = _codexStatusProvider();
+            var st = _cliStatusProvider();
             _aiStepBody.Children.Add(new TextBlock
             {
                 Text = st.CanLaunch
-                    ? $"Signed in with ChatGPT ({st.Version ?? "Codex CLI"}). No API key needed."
-                    : st.Detail ?? "Checking Codex CLI…",
+                    ? $"{st.Detail ?? _settings.SelectedCliTitle} ({st.Version ?? "ready"}). No API key needed."
+                    : st.Detail ?? $"Checking {_settings.SelectedCliTitle}…",
                 FontSize = 12,
                 Foreground = st.CanLaunch ? BrandColors.GreenOk : BrandColors.TextSecondary,
                 TextWrapping = TextWrapping.Wrap
@@ -313,7 +314,7 @@ public sealed class OnboardingWindowController : IDisposable
     private void UpdateStartEnabled()
     {
         if (_startBtn is null) return;
-        var st = _codexStatusProvider();
+        var st = _cliStatusProvider();
         bool aiReady = _settings.IsAiReady(_apiKeys.HasKey, st);
         if (_aiBadge is not null)
         {

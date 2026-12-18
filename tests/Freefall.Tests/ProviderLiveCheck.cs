@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -19,19 +20,22 @@ internal sealed class ProviderLiveCheck : IPerceiving, IActionExecuting
     private const string Phrase = "Freefall verified";
     private readonly PerceptionEngine _perception;
     private readonly ActionExecutor _executor;
-    private readonly int _pid;
+    private readonly Process _child;
+    private int TargetPid => _child.Id;
+    private AgentAction.Set? _pending;
     private int _field;
     private bool _applied;
     private bool _blocked;
 
-    private ProviderLiveCheck(PerceptionEngine perception, ActionExecutor executor, int pid)
-        => (_perception, _executor, _pid) = (perception, executor, pid);
+    private ProviderLiveCheck(PerceptionEngine perception, ActionExecutor executor, Process child)
+        => (_perception, _executor, _child) = (perception, executor, child);
 
-    public static int Run(bool codex)
+    public static int Run(string provider)
     {
-        var key = codex ? null : Environment.GetEnvironmentVariable("FREEFALL_GROQ_API_KEY");
+        bool groq = provider == "--groq-live";
+        var key = !groq ? null : Environment.GetEnvironmentVariable("FREEFALL_GROQ_API_KEY");
         Environment.SetEnvironmentVariable("FREEFALL_GROQ_API_KEY", null);
-        if (!codex && string.IsNullOrWhiteSpace(key))
+        if (groq && string.IsNullOrWhiteSpace(key))
         {
             Console.Write("Groq API key (hidden): ");
             var input = new StringBuilder();
@@ -46,14 +50,14 @@ internal sealed class ProviderLiveCheck : IPerceiving, IActionExecuting
             input.Clear();
             Console.WriteLine();
         }
-        if (!codex && string.IsNullOrWhiteSpace(key)) return 2;
+        if (groq && string.IsNullOrWhiteSpace(key)) return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Dispatcher.InvokeAsync(async () =>
         {
             int code = 1;
             try
             {
-                await CheckAsync(key);
+                await CheckAsync(key, provider == "--agy-live");
                 code = 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(key is null ? ex.Message : ex.Message.Replace(key, "[redacted]")); }
@@ -62,13 +66,19 @@ internal sealed class ProviderLiveCheck : IPerceiving, IActionExecuting
         return app.Run();
     }
 
-    private static async Task CheckAsync(string? key)
+    private static async Task CheckAsync(string? key, bool agy)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(agy ? 150 : 90));
         var ct = timeout.Token;
         IClaudeSessioning session;
         string model;
-        if (key is null)
+        if (agy)
+        {
+            model = "agy";
+            session = await DebugCommands.CreateCliAsync(model, new AppSettings(inMemory: true))
+                ?? throw new Exception("Antigravity CLI not found");
+        }
+        else if (key is null)
         {
             model = "codex";
             var path = await CodexCLI.ResolveAsync("", ct) ?? throw new Exception("Codex CLI not found");
@@ -98,7 +108,7 @@ internal sealed class ProviderLiveCheck : IPerceiving, IActionExecuting
         {
             while (!File.Exists(ready) && !child.HasExited) await Task.Delay(50, ct);
             await Task.Delay(250, ct);
-            Win32Native.SetForegroundWindow(child.MainWindowHandle);
+            await FocusTestWindowAsync(child, ct);
             var settings = new AppSettings(inMemory: true)
             {
                 Model = model, ScreenshotPolicy = ScreenshotPolicy.Never,
@@ -107,7 +117,7 @@ internal sealed class ProviderLiveCheck : IPerceiving, IActionExecuting
             using var perception = new PerceptionEngine(settings);
             using var overlay = new OverlayController();
             var executor = new ActionExecutor(perception, overlay, settings, new InputController(), new AppLauncher());
-            var check = new ProviderLiveCheck(perception, executor, child.Id);
+            var check = new ProviderLiveCheck(perception, executor, child);
             perception.Start();
             await Task.Delay(300, ct);
             var ui = new TaskRunnerUI(_ => { Console.WriteLine("Blocked unexpected confirmation."); check._blocked = true; });
@@ -135,10 +145,37 @@ internal sealed class ProviderLiveCheck : IPerceiving, IActionExecuting
         }
     }
 
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(Win32Native.POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(nint hwnd, ref Win32Native.POINT point);
+
+    private static async Task FocusTestWindowAsync(Process child, CancellationToken ct)
+    {
+        child.Refresh();
+        nint handle = child.MainWindowHandle;
+        AssertEx.True(handle != 0 && !child.HasExited, "The test window did not open.");
+        Win32Native.SetForegroundWindow(handle);
+        await Task.Delay(200, ct);
+        if (Win32Native.GetForegroundWindow() == handle) return;
+
+        // Windows can decline focus from a background runner. Only click the test window's empty padding.
+        var point = new Win32Native.POINT { X = 9, Y = 9 };
+        Win32Native.GetWindowThreadProcessId(handle, out int owner);
+        AssertEx.True(owner == child.Id && ClientToScreen(handle, ref point) && WindowFromPoint(point) == handle,
+            "The test window is covered. No click sent.");
+        await new InputController().ClickAsync(new PointD(point.X, point.Y), MouseButton.Left, 1, [], ct);
+        await Task.Delay(200, ct);
+        AssertEx.True(Win32Native.GetForegroundWindow() == handle, "Could not activate the test window.");
+    }
+
     public async Task<ScreenObservation> ObserveAsync(bool includeScreenshot, CancellationToken ct = default)
     {
+        Win32Native.GetWindowThreadProcessId(Win32Native.GetForegroundWindow(), out int activePid);
+        AssertEx.Equal(TargetPid, activePid, "Stopped before reading an unrelated window.");
         var obs = await _perception.ObserveAsync(false, ct);
-        AssertEx.Equal(_pid, obs.Pid, "The test window must be in the foreground.");
+        AssertEx.Equal(TargetPid, obs.Pid, "The test window must be in the foreground.");
         var field = obs.Elements.Single(e => e.Label == "Notes Input" && e.IsTextInput && !e.IsSecure);
         _field = field.Id;
         return new ScreenObservation("Freefall Test", canvas: obs.Canvas,
@@ -147,23 +184,45 @@ internal sealed class ProviderLiveCheck : IPerceiving, IActionExecuting
 
     public void Enqueue(AgentAction action)
     {
-        Win32Native.GetWindowThreadProcessId(Win32Native.GetForegroundWindow(), out int pid);
-        if (pid != _pid || _blocked || _applied ||
-            action is not AgentAction.Set { Target: Target.Element target, Text: Phrase } || target.Id != _field)
+        // Check the entire batch before performing any input. Only this temporary field is allowed.
+        if (_blocked || _applied || _pending is not null ||
+            action is not AgentAction.Set { Target: Target.Element target, Text: Phrase } set || target.Id != _field)
         {
-            Console.Error.WriteLine($"Blocked {action.GetType().Name}. Target foreground={pid == _pid}, already applied={_applied}, expected field=#{_field}.");
-            if (action is AgentAction.Set set)
-                Console.Error.WriteLine($"Proposed target={set.Target.ShortDescription}, exact test phrase={set.Text == Phrase}.");
+            Console.Error.WriteLine($"Blocked unexpected {action.GetType().Name} in the test.");
             _blocked = true;
             return;
         }
-        _applied = true;
-        _executor.Enqueue(action);
+        _pending = set;
     }
 
     public IActionExecutorDelegate? Delegate { get => _executor.Delegate; set => _executor.Delegate = value; }
     public bool IsPaused { get => _executor.IsPaused; set => _executor.IsPaused = value; }
-    public Task DrainAsync(CancellationToken ct = default) => _executor.DrainAsync(ct);
-    public void CancelAll() => _executor.CancelAll();
+    public async Task DrainAsync(CancellationToken ct = default)
+    {
+        if (_pending is not { } action || _blocked) return;
+        if (Win32Native.GetForegroundWindow() != _child.MainWindowHandle)
+        {
+            Console.WriteLine("Rechecking the temporary test window after the model reply.");
+            await FocusTestWindowAsync(_child, ct);
+        }
+        if (_pending != action || _blocked) return;
+        _pending = null;
+        Win32Native.GetWindowThreadProcessId(Win32Native.GetForegroundWindow(), out int pid);
+        AssertEx.Equal(TargetPid, pid, "Stopped before acting on an unrelated window.");
+        var element = AssertEx.NotNull(_perception.Resolve(_field));
+        AssertEx.Equal(TargetPid, element.Pid);
+        AssertEx.Equal("Notes Input", element.Info.Label);
+        var center = element.Info.Frame.Center;
+        var point = new Win32Native.POINT { X = (int)center.X, Y = (int)center.Y };
+        AssertEx.Equal(_child.MainWindowHandle, WindowFromPoint(point), "The test field is covered.");
+        _applied = true;
+        _executor.Enqueue(action);
+        await _executor.DrainAsync(ct);
+    }
+    public void CancelAll()
+    {
+        _pending = null;
+        _executor.CancelAll();
+    }
     public IReadOnlyList<string> TakeFeedback() => _executor.TakeFeedback();
 }

@@ -6,20 +6,23 @@ namespace Freefall.App;
 public enum SessionBackend
 {
     Codex,
+    Antigravity,
     Http
 }
 
 /// <summary>
-/// Routes IClaudeSessioning between Codex CLI and HTTPModelSession,
+/// Routes IClaudeSessioning between signed-in CLIs and HTTPModelSession,
 /// keeping inactive backends shut down.
 /// </summary>
 public sealed class ModelSessionRouter : IClaudeSessioning
 {
     private readonly Func<SessionBackend> _selectBackend;
     private readonly Func<IClaudeSessioning> _makeCodex;
+    private readonly Func<IClaudeSessioning> _makeAntigravity;
     private readonly Func<HTTPModelSession> _makeHttp;
 
     private IClaudeSessioning? _codex;
+    private IClaudeSessioning? _antigravity;
     private HTTPModelSession? _http;
     private IClaudeSessioning? _active;
 
@@ -31,10 +34,12 @@ public sealed class ModelSessionRouter : IClaudeSessioning
     public ModelSessionRouter(
         Func<SessionBackend> selectBackend,
         Func<IClaudeSessioning> makeCodex,
+        Func<IClaudeSessioning> makeAntigravity,
         Func<HTTPModelSession> makeHttp)
     {
         _selectBackend = selectBackend;
         _makeCodex = makeCodex;
+        _makeAntigravity = makeAntigravity;
         _makeHttp = makeHttp;
     }
 
@@ -81,6 +86,7 @@ public sealed class ModelSessionRouter : IClaudeSessioning
             _active.TerminationHandler = null;
         }
         _codex?.Shutdown();
+        _antigravity?.Shutdown();
         _http?.Shutdown();
         _active = null;
     }
@@ -97,6 +103,7 @@ public sealed class ModelSessionRouter : IClaudeSessioning
         var target = _selectBackend() switch
         {
             SessionBackend.Http => _http ??= _makeHttp(),
+            SessionBackend.Antigravity => _antigravity ??= _makeAntigravity(),
             SessionBackend.Codex => _codex ??= _makeCodex(),
             _ => throw new InvalidOperationException("Unknown provider.")
         };

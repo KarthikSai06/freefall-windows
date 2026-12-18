@@ -72,6 +72,7 @@ public sealed class AgentController : IActionExecutorDelegate
 
     public TimeSpan SteerResultTimeout { get; set; } = TimeSpan.FromMilliseconds(1500);
     public Func<AgentSettings, Task<bool>> LocateCliAsync { get; set; } = async s =>
+        AntigravityCLI.IsAntigravityModel(s.Model) ? await AntigravityCLI.ResolveAsync(s.AntigravityPath) is not null :
         CodexCLI.IsCodexModel(s.Model) && await CodexCLI.ResolveAsync(s.CodexPath) is not null;
 
     // Task state
@@ -401,7 +402,9 @@ public sealed class AgentController : IActionExecutorDelegate
         if (!Phase.IsBusy || _unsentTaskInstruction is null) return;
         try
         {
-            if (!found) throw ClaudeSessionException.CliNotFound("Codex CLI (codex) not found. Choose a provider in Settings.");
+            if (!found) throw ClaudeSessionException.CliNotFound(AntigravityCLI.IsAntigravityModel(_settings().Model)
+                ? "Antigravity CLI (agy) not found. Check its path in Settings."
+                : "Codex CLI (codex) not found. Choose a provider in Settings.");
             LaunchForTask(_settings());
         }
         catch (Exception ex)
@@ -876,8 +879,10 @@ public sealed class AgentController : IActionExecutorDelegate
         else if (synthetic.Contains("api key", StringComparison.OrdinalIgnoreCase))
             apiKeyText = synthetic;
 
-        bool isCodex = CodexCLI.IsCodexModel((_launchSettings ?? _settings()).Model);
-        string cliDisplayName = isCodex ? "Codex CLI" : "The model";
+        var model = (_launchSettings ?? _settings()).Model;
+        bool isAgy = AntigravityCLI.IsAntigravityModel(model);
+        bool isCodex = CodexCLI.IsCodexModel(model);
+        string cliDisplayName = isAgy ? "Antigravity CLI" : isCodex ? "Codex CLI" : "The model";
 
         string message;
         if (isAuth && !string.IsNullOrWhiteSpace(apiKeyText))
@@ -886,7 +891,7 @@ public sealed class AgentController : IActionExecutorDelegate
         }
         else if (isAuth)
         {
-            message = isCodex
+            message = isAgy ? "Run agy login in a terminal, then re-check Antigravity in Settings." : isCodex
                 ? "Codex CLI rejected its sign-in. Open a terminal, run codex, and sign in again."
                 : "The provider rejected authentication. Check your API key in Settings.";
         }
@@ -925,8 +930,10 @@ public sealed class AgentController : IActionExecutorDelegate
         ResetConversation();
         _launchSettings = null;
         if (!Phase.IsBusy) return;
-        bool isCodex = CodexCLI.IsCodexModel((_launchSettings ?? _settings()).Model);
-        string message = isCodex ? "Codex CLI stopped unexpectedly." : "The model session stopped unexpectedly.";
+        var model = (_launchSettings ?? _settings()).Model;
+        bool isAgy = AntigravityCLI.IsAntigravityModel(model);
+        bool isCodex = CodexCLI.IsCodexModel(model);
+        string message = isAgy ? "Antigravity CLI stopped unexpectedly." : isCodex ? "Codex CLI stopped unexpectedly." : "The model session stopped unexpectedly.";
         string tail = (stderrTail ?? "").Trim();
         if (tail.Length > 0)
         {
@@ -962,6 +969,7 @@ public sealed class AgentController : IActionExecutorDelegate
         a.Effort == b.Effort &&
         a.CustomInstructions == b.CustomInstructions &&
         a.ClaudePath == b.ClaudePath &&
+        a.AntigravityPath == b.AntigravityPath &&
         a.CodexPath == b.CodexPath;
 
     private static int ElapsedMsSince(long startTimestamp)

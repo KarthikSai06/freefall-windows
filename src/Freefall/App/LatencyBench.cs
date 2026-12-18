@@ -43,20 +43,9 @@ internal static class LatencyBench
 
         if (models.Count == 0 || models.Any(m => !AppSettings.IsSupportedModel(m)))
         {
-            Console.Error.WriteLine("Benchmark models must use codex, openai/, openrouter/ or groq/.");
+            Console.Error.WriteLine("Benchmark models must use codex, agy, openai/, openrouter/ or groq/.");
             return 2;
         }
-        string? codexPath = null;
-        if (models.Any(CodexCLI.IsCodexModel))
-        {
-            codexPath = await CodexCLI.ResolveAsync(settings.CodexPath);
-            if (codexPath is null)
-            {
-                Console.Error.WriteLine("error: Codex CLI (codex) not found for Codex bench model.");
-                return 1;
-            }
-        }
-
         Console.WriteLine("Freefall latency bench");
         Console.WriteLine("Each model gets a fresh, pre-warmed session (idle 3 s, as in the app), then 3 instructions.");
 
@@ -67,9 +56,11 @@ internal static class LatencyBench
         foreach (string model in models)
         {
             IClaudeSessioning session;
-            if (CodexCLI.IsCodexModel(model))
+            if (AntigravityCLI.IsAntigravityModel(model) || CodexCLI.IsCodexModel(model))
             {
-                session = new CodexSession(() => CodexCLI.MakeLaunchConfig(model, settings.Effort, settings.CustomInstructions, codexPath!));
+                var cli = await DebugCommands.CreateCliAsync(model, settings);
+                if (cli is null) { anyFailed = true; continue; }
+                session = cli;
             }
             else
             {
@@ -158,8 +149,9 @@ internal static class LatencyBench
         };
 
         session.Send(TurnMessage.Task(instruction, CannedScreen), null);
-        using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(60));
-        cts.Token.Register(() => tcs.TrySetResult((firstToken, firstAction, 60_000, commands, "timed out after 60 s")));
+        int limit = session is AntigravitySession ? 145 : 60;
+        using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(limit));
+        cts.Token.Register(() => tcs.TrySetResult((firstToken, firstAction, limit * 1000, commands, $"timed out after {limit} s")));
         return await tcs.Task;
     }
 

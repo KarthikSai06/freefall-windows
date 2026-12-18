@@ -106,6 +106,8 @@ public sealed record ModelChoice(string Id, string Title)
 
     public static string DisplayName(string modelId)
     {
+        if (AntigravityCLI.ParseModelId(modelId) is { } agy)
+            return agy.Length == 0 ? "Default (Antigravity)" : $"{agy} (Antigravity)";
         if (CodexCLI.ParseModelId(modelId) is { } codex)
             return string.IsNullOrEmpty(codex.Submodel) ? "Default (Codex)" : $"{codex.Submodel} (Codex)";
         var parsed = AppSettings.ParseModelId(modelId);
@@ -120,6 +122,8 @@ public sealed record ModelChoice(string Id, string Title)
 
     public static string ShortName(string modelId)
     {
+        if (AntigravityCLI.ParseModelId(modelId) is { } agy)
+            return agy.Length == 0 ? "Antigravity" : $"{agy} (Antigravity)";
         if (CodexCLI.ParseModelId(modelId) is { } codex)
             return string.IsNullOrEmpty(codex.Submodel) ? "Codex" : $"{codex.Submodel} (codex)";
         var parsed = AppSettings.ParseModelId(modelId);
@@ -138,6 +142,7 @@ public sealed record ModelMenuSection(string Title, IReadOnlyList<ModelChoice> C
 
 public sealed class AppSettings : INotifyPropertyChanged
 {
+    public const string AntigravityProviderId = "agy";
     public const string CodexProviderId = "codex";
     public static readonly IReadOnlyList<int> ScreenshotWidthOptions = new[] { 1024, 1280, 1568 };
 
@@ -157,6 +162,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private int _screenshotWidth = 1280;
     private int _maxStepsPerTask = 40;
     private string _customInstructions = "";
+    private string _antigravityPath = "";
     private string _codexPath = "";
     private string _voiceLocale = "";
     private double _voiceCommitPause = 0.7;
@@ -184,7 +190,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         set
         {
             if (!IsSupportedModel(value))
-                throw new ArgumentException("Choose Codex, OpenAI, OpenRouter or Groq.", nameof(value));
+                throw new ArgumentException("Choose Codex, Antigravity, OpenAI, OpenRouter or Groq.", nameof(value));
             if (_model == value) return;
             _model = value;
             RememberModel(value);
@@ -230,6 +236,18 @@ public sealed class AppSettings : INotifyPropertyChanged
     {
         get => _customInstructions;
         set { if (_customInstructions != value) { _customInstructions = value; SaveAndNotify(); } }
+    }
+
+    public string AntigravityPath
+    {
+        get => _antigravityPath;
+        set { if (_antigravityPath != value) { _antigravityPath = value; SaveAndNotify(); } }
+    }
+
+    public string SelectedCliPath
+    {
+        get => IsAntigravitySelected ? AntigravityPath : CodexPath;
+        set { if (IsAntigravitySelected) AntigravityPath = value; else if (IsCodexSelected) CodexPath = value; }
     }
 
     public string CodexPath
@@ -297,16 +315,21 @@ public sealed class AppSettings : INotifyPropertyChanged
 
     public bool IsCodexSelected => CodexCLI.IsCodexModel(Model);
 
+    public bool IsAntigravitySelected => AntigravityCLI.IsAntigravityModel(Model);
+    public bool IsCliSelected => IsAntigravitySelected || IsCodexSelected;
+    public string SelectedCliTitle => IsAntigravitySelected ? "Antigravity CLI" : "Codex CLI";
+
     public static bool IsSupportedModel(string? id) =>
-        CodexCLI.IsCodexModel(id) ||
+        AntigravityCLI.IsAntigravityModel(id) || CodexCLI.IsCodexModel(id) ||
         (id is not null && ParseModelId(id) is { } parsed && !string.IsNullOrWhiteSpace(parsed.Model));
 
-    public string SelectedProviderId => ApiPreset?.Id ?? CodexProviderId;
+    public string SelectedProviderId => ApiPreset?.Id ?? (IsAntigravitySelected ? AntigravityProviderId : CodexProviderId);
 
     public string SelectedModelName
     {
         get
         {
+            if (AntigravityCLI.ParseModelId(Model) is { } agy) return agy;
             if (CodexCLI.ParseModelId(Model) is { } codex)
                 return codex.Submodel;
             var parsed = ParseModelId(Model);
@@ -371,6 +394,12 @@ public sealed class AppSettings : INotifyPropertyChanged
 
     public void SelectProvider(string providerId)
     {
+        if (providerId == AntigravityProviderId)
+        {
+            string saved = SavedModel(providerId);
+            Model = AntigravityCLI.IsAntigravityModel(saved) ? saved : AntigravityProviderId;
+            return;
+        }
         if (providerId == CodexProviderId)
         {
             string savedCodex = SavedModel(CodexProviderId);
@@ -384,8 +413,8 @@ public sealed class AppSettings : INotifyPropertyChanged
         Model = MakeModelId(preset.Id, chosen);
     }
 
-    public bool IsAiReady(Func<string, bool> hasApiKey, ClaudeStatus codexStatus) =>
-        IsCodexSelected ? codexStatus.CanLaunch :
+    public bool IsAiReady(Func<string, bool> hasApiKey, ClaudeStatus cliStatus) =>
+        IsCliSelected ? cliStatus.CanLaunch :
         ApiPreset is { } preset && !string.IsNullOrWhiteSpace(SelectedModelName) && hasApiKey(preset.Id);
 
     public IReadOnlyList<ModelMenuSection> ModelMenuSections()
@@ -403,9 +432,15 @@ public sealed class AppSettings : INotifyPropertyChanged
             codexChoices.Add(new ModelChoice(Model, ModelChoice.DisplayName(Model)));
         }
 
+        var agyChoices = new List<ModelChoice> { new(AntigravityProviderId, "Antigravity account default") };
+        string savedAgy = SavedModel(AntigravityProviderId);
+        if (AntigravityCLI.IsAntigravityModel(savedAgy) && savedAgy != AntigravityProviderId)
+            agyChoices.Add(new ModelChoice(savedAgy, ModelChoice.DisplayName(savedAgy)));
+
         var sections = new List<ModelMenuSection>
         {
             new("Codex CLI", codexChoices),
+            new("Antigravity CLI", agyChoices),
         };
 
         var currentPreset = ApiPreset;
@@ -471,12 +506,18 @@ public sealed class AppSettings : INotifyPropertyChanged
             MaxStepsPerTask = MaxStepsPerTask,
             ScreenshotPolicy = policy,
             CustomInstructions = CustomInstructions,
+            AntigravityPath = AntigravityPath,
             CodexPath = CodexPath
         };
     }
 
     private void RememberModel(string modelId)
     {
+        if (AntigravityCLI.IsAntigravityModel(modelId))
+        {
+            _providerModels[AntigravityProviderId] = modelId;
+            return;
+        }
         if (CodexCLI.IsCodexModel(modelId))
         {
             _providerModels[CodexProviderId] = modelId;
@@ -514,6 +555,7 @@ public sealed class AppSettings : INotifyPropertyChanged
                 ScreenshotWidth = _screenshotWidth,
                 MaxStepsPerTask = _maxStepsPerTask,
                 CustomInstructions = _customInstructions,
+                AntigravityPath = _antigravityPath,
                 CodexPath = _codexPath,
                 VoiceLocale = _voiceLocale,
                 VoiceCommitPause = _voiceCommitPause,
@@ -552,6 +594,7 @@ public sealed class AppSettings : INotifyPropertyChanged
             if (dto.ProviderModels is not null)
                 _providerModels = dto.ProviderModels.Where(p => p.Key == CodexProviderId
                     ? CodexCLI.IsCodexModel(p.Value)
+                    : p.Key == AntigravityProviderId ? AntigravityCLI.IsAntigravityModel(p.Value)
                     : ModelPreset.Preset(p.Key) is not null && !string.IsNullOrWhiteSpace(p.Value)).ToDictionary();
             RememberModel(_model);
             if (supported && !string.IsNullOrWhiteSpace(dto.Effort)) _effort = dto.Effort;
@@ -560,6 +603,7 @@ public sealed class AppSettings : INotifyPropertyChanged
             _screenshotWidth = ScreenshotWidthOptions.Contains(dto.ScreenshotWidth) ? dto.ScreenshotWidth : 1280;
             _maxStepsPerTask = dto.MaxStepsPerTask > 0 ? dto.MaxStepsPerTask : 40;
             if (dto.CustomInstructions is not null) _customInstructions = dto.CustomInstructions;
+            if (dto.AntigravityPath is not null) _antigravityPath = dto.AntigravityPath;
             if (dto.CodexPath is not null) _codexPath = dto.CodexPath;
             if (dto.VoiceLocale is not null) _voiceLocale = dto.VoiceLocale;
             _voiceCommitPause = dto.VoiceCommitPause > 0 ? dto.VoiceCommitPause : 0.7;
@@ -592,6 +636,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         public int ScreenshotWidth { get; set; } = 1280;
         public int MaxStepsPerTask { get; set; } = 40;
         public string? CustomInstructions { get; set; }
+        public string? AntigravityPath { get; set; }
         public string? CodexPath { get; set; }
         public string? VoiceLocale { get; set; }
         public double VoiceCommitPause { get; set; } = 0.7;

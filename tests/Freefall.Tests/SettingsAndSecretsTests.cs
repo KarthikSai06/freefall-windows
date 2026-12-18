@@ -141,7 +141,7 @@ public sealed class SettingsAndSecretsTests
 
             var sections = s2.ModelMenuSections();
             AssertEx.True(sections.Any(sec => sec.Title == "Codex CLI"));
-            AssertEx.Equal(4, sections.Count);
+            AssertEx.Equal(5, sections.Count);
             AssertEx.True(sections.Any(sec => sec.Title == "OpenAI"));
 
             // Readiness across providers
@@ -153,10 +153,51 @@ public sealed class SettingsAndSecretsTests
     }
 
     [Fact]
-    public void ModelSessionRouterSwitchesCleanlyBetweenCodexAndHttp()
+    public void AntigravityAccountPersistsSeparatelyAndRespectsScreenshotPolicy()
+    {
+        string dir = TestTemp.CreateDir("agy-settings");
+        try
+        {
+            string path = Path.Combine(dir, "settings.json");
+            var settings = new AppSettings(path) { Model = "codex/test", CodexPath = @"C:\Codex\codex.exe" };
+            settings.SelectProvider("agy");
+            AssertEx.True(settings.IsAntigravitySelected && settings.IsCliSelected);
+            AssertEx.Equal("", settings.SelectedModelName);
+            AssertEx.Null(settings.ApiPreset);
+            AssertEx.Null(new DebugOptions(["--model", "agy/default"]).Problem);
+            AssertEx.False(settings.IsAiReady(_ => true, new ClaudeStatus()));
+            AssertEx.True(settings.IsAiReady(_ => false, new ClaudeStatus { CliPath = "agy.exe", LoggedIn = true }));
+            settings.SelectedCliPath = @"D:\Apps\agy.exe";
+            settings.Model = "agy/model-low";
+            settings.SelectProvider("groq");
+            var restored = new AppSettings(path);
+            restored.SelectProvider("agy");
+            AssertEx.Equal("agy/model-low", restored.Model);
+            AssertEx.Equal("model-low", restored.SelectedModelName);
+            AssertEx.Equal(@"D:\Apps\agy.exe", restored.SelectedCliPath);
+            AssertEx.Equal(ScreenshotPolicy.Auto, restored.ToAgentSettings().ScreenshotPolicy);
+            foreach (var policy in Enum.GetValues<ScreenshotPolicy>())
+            {
+                restored.ScreenshotPolicy = policy;
+                AssertEx.Equal(policy, restored.ToAgentSettings().ScreenshotPolicy);
+                AssertEx.Equal(policy, restored.ToAgentSettings("agy/default").ScreenshotPolicy);
+            }
+            restored.ScreenshotPolicy = ScreenshotPolicy.Always;
+            AssertEx.True(restored.ModelMenuSections().Any(sec => sec.Title == "Antigravity CLI"));
+            restored.SelectProvider("codex");
+            AssertEx.Equal("codex/test", restored.Model);
+            AssertEx.Equal(@"C:\Codex\codex.exe", restored.SelectedCliPath);
+            AssertEx.Equal(ScreenshotPolicy.Always, restored.ToAgentSettings("agy").ScreenshotPolicy);
+        }
+        finally { TestTemp.DeleteDir(dir); }
+    }
+
+    [Fact]
+    public void ModelSessionRouterSwitchesCleanlyBetweenAccountClisAndHttp()
     {
         var backend = SessionBackend.Codex;
         var codexSess = new StubSession();
+        var agySess = new StubSession();
         var httpCfg = ModelPreset.OpenAI.MakeConfig(apiKey: "test");
         var httpSess = new HTTPModelSession(() => httpCfg);
 
@@ -164,6 +205,7 @@ public sealed class SettingsAndSecretsTests
         var router = new ModelSessionRouter(
             () => backend,
             () => codexSess,
+            () => agySess,
             () => httpSess);
         router.EventHandler = ev => events.Add(ev);
 
@@ -171,10 +213,19 @@ public sealed class SettingsAndSecretsTests
         AssertEx.True(codexSess.IsRunning);
         AssertEx.NotNull(codexSess.EventHandler);
 
+        backend = SessionBackend.Antigravity;
+        router.Restart();
+        AssertEx.False(codexSess.IsRunning);
+        AssertEx.Null(codexSess.EventHandler);
+        AssertEx.True(agySess.IsRunning);
+        AssertEx.NotNull(agySess.EventHandler);
+
         backend = SessionBackend.Http;
         router.Restart();
         AssertEx.False(codexSess.IsRunning);
         AssertEx.Null(codexSess.EventHandler);
+        AssertEx.False(agySess.IsRunning);
+        AssertEx.Null(agySess.EventHandler);
         AssertEx.True(httpSess.IsRunning);
 
         router.Shutdown();
@@ -216,7 +267,7 @@ public sealed class SettingsAndSecretsTests
             AssertEx.Equal("codex", settings.Model);
             AssertEx.False(settings.HasCompletedOnboarding);
             AssertEx.Equal("", settings.SavedModel("gemini"));
-            foreach (string model in new[] { "haiku", "sonnet", "opus", "agy", "agy/default", "gemini/m", "ollama/m", "groq/", "unknown" })
+            foreach (string model in new[] { "haiku", "sonnet", "opus", "gemini/m", "ollama/m", "groq/", "unknown" })
             {
                 AssertEx.False(AppSettings.IsSupportedModel(model));
                 AssertEx.NotNull(new DebugOptions(["--model", model]).Problem);
@@ -225,7 +276,7 @@ public sealed class SettingsAndSecretsTests
             AssertEx.Equal("groq/openai/gpt-oss-120b", settings.Model);
             AssertEx.Equal("openai/gpt-oss-120b", settings.SelectedModelName);
             AssertEx.Equal(ScreenshotPolicy.Never, settings.ToAgentSettings().ScreenshotPolicy);
-            AssertEx.Equal(4, settings.ModelMenuSections().Count);
+            AssertEx.Equal(5, settings.ModelMenuSections().Count);
         }
         finally { TestTemp.DeleteDir(dir); }
     }
@@ -271,6 +322,9 @@ public sealed class SettingsAndSecretsTests
         controller.ShowPanel();
         controller.ShowSettings();
         controller.PanelSelectedModel("groq/openai/gpt-oss-120b");
+        controller.PanelSelectedModel("agy");
+        AssertEx.True(settings.IsAntigravitySelected);
+        controller.NewConversation();
         controller.PanelSelectedModel("codex");
         controller.NewConversation();
         controller.ShowOnboarding();

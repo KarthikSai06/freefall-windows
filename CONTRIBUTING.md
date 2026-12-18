@@ -15,7 +15,7 @@ The core suite uses local fixtures and loopback servers. It needs no account or 
 
 The full test script, `.\scripts\test.ps1 -Configuration Release`, also runs **interactive Windows tests**. These can capture the screen, move the pointer, send input to test windows, open a temporary Notepad document and initialize audio devices. Use an unlocked test desktop with private windows closed. Leave the mouse and keyboard idle during the run.
 
-For a live provider check, the Windows test executable accepts `--codex-live` or `--groq-live`. These opt-in tests use your provider quota and send a synthetic observation of a temporary test field. The Groq test supports a hidden key prompt.
+For a live provider check, the Windows test executable accepts `--agy-live`, `--codex-live` or `--groq-live`. These opt-in tests use your provider quota and send a synthetic observation of a temporary test field. The Groq test supports a hidden key prompt.
 
 ## Pull requests
 

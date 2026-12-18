@@ -122,7 +122,8 @@ public static class Program
             return RunChildTargetWindow(args[1], args[2]);
         }
 
-        if (args is ["--groq-live"] or ["--codex-live"]) return ProviderLiveCheck.Run(args[0] == "--codex-live");
+        if (args is ["--groq-live"] or ["--codex-live"] or ["--agy-live"])
+            return ProviderLiveCheck.Run(args[0]);
         string? filter = args.Length > 0 ? args[0] : null;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         int exitCode = 1;

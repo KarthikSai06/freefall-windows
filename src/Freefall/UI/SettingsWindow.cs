@@ -15,14 +15,14 @@ namespace Freefall.UI;
 
 /// <summary>
 /// Full Freefall Settings window covering all 7 configuration sections:
-/// AI provider, CLI status (Codex), Behavior, Voice, Shortcut, Custom instructions, and Permissions.
+/// AI provider, CLI status, Behavior, Voice, Shortcut, Custom instructions, and Permissions.
 /// </summary>
 public sealed class SettingsWindowController : IDisposable
 {
     private readonly AppSettings _settings;
     private readonly APIKeyStore _apiKeys;
     private readonly IPermissionsProviding _permissions;
-    private readonly Func<ClaudeStatus> _codexStatusProvider;
+    private readonly Func<ClaudeStatus> _cliStatusProvider;
     private readonly Action _recheckCli;
     private readonly bool _autosaveBounds;
 
@@ -43,14 +43,14 @@ public sealed class SettingsWindowController : IDisposable
         AppSettings settings,
         APIKeyStore apiKeys,
         IPermissionsProviding permissions,
-        Func<ClaudeStatus> codexStatusProvider,
+        Func<ClaudeStatus> cliStatusProvider,
         Action recheckCli,
         bool autosaveBounds = true)
     {
         _settings = settings;
         _apiKeys = apiKeys;
         _permissions = permissions;
-        _codexStatusProvider = codexStatusProvider;
+        _cliStatusProvider = cliStatusProvider;
         _recheckCli = recheckCli;
         _autosaveBounds = autosaveBounds;
     }
@@ -76,8 +76,14 @@ public sealed class SettingsWindowController : IDisposable
     public void RefreshCliStatus()
     {
         if (_cliStatusText is null || _cliPathText is null) return;
-        var st = _codexStatusProvider();
-        if (!st.IsInstalled)
+        var st = _cliStatusProvider();
+        if (!st.IsInstalled && st.Detail?.StartsWith("Checking ", StringComparison.Ordinal) == true)
+        {
+            _cliStatusText.Text = st.Detail;
+            _cliStatusText.Foreground = BrandColors.TextSecondary;
+            _cliPathText.Text = "Checking…";
+        }
+        else if (!st.IsInstalled)
         {
             _cliStatusText.Text = st.Detail ?? "CLI not found";
             _cliStatusText.Foreground = BrandColors.ErrorRed;
@@ -212,6 +218,7 @@ public sealed class SettingsWindowController : IDisposable
         var providerItems = new List<KeyValuePair<string, string>>
         {
             new(AppSettings.CodexProviderId, "Codex CLI"),
+            new(AppSettings.AntigravityProviderId, "Antigravity CLI"),
         };
         foreach (var p in ModelPreset.All)
             providerItems.Add(new(p.Id, p.Title));
@@ -240,7 +247,7 @@ public sealed class SettingsWindowController : IDisposable
         aiCard.Children.Add(_privacyFooter);
         formStack.Children.Add(WrapSection(aiCard));
 
-        // 2. CLI status (Codex)
+        // 2. CLI status
         _cliSection = new StackPanel();
         _cliStatusText = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         var recheckBtn = new Button
@@ -254,9 +261,10 @@ public sealed class SettingsWindowController : IDisposable
             Cursor = Cursors.Hand
         };
         recheckBtn.Click += (_, _) => _recheckCli();
-        var statusRow = new StackPanel { Orientation = Orientation.Horizontal };
-        statusRow.Children.Add(_cliStatusText);
+        var statusRow = new DockPanel();
+        DockPanel.SetDock(recheckBtn, Dock.Right);
         statusRow.Children.Add(recheckBtn);
+        statusRow.Children.Add(_cliStatusText);
         _cliSection.Children.Add(MakeRow("Status", statusRow));
 
         _cliPathText = new TextBlock { FontSize = 12, Foreground = BrandColors.TextSecondary, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -264,7 +272,7 @@ public sealed class SettingsWindowController : IDisposable
 
         _cliOverrideBox = new TextBox
         {
-            Text = _settings.CodexPath,
+            Text = _settings.SelectedCliPath,
             FontSize = 13,
             Background = BrandColors.Frozen(new SolidColorBrush(WpfColor.FromRgb(44, 44, 48))),
             Foreground = BrandColors.TextPrimary,
@@ -275,7 +283,7 @@ public sealed class SettingsWindowController : IDisposable
         _cliOverrideBox.TextChanged += (_, _) =>
         {
             if (_suppressUiEvents) return;
-            if (_settings.IsCodexSelected) _settings.CodexPath = _cliOverrideBox.Text;
+            if (_settings.IsCliSelected) _settings.SelectedCliPath = _cliOverrideBox.Text;
         };
         _cliSection.Children.Add(MakeRow("CLI path", _cliOverrideBox));
         _cliHintText = new TextBlock
@@ -500,26 +508,30 @@ public sealed class SettingsWindowController : IDisposable
         _providerHost.Children.Clear();
         var preset = _settings.ApiPreset;
 
-        // Show CLI details only for Codex
-        bool showCli = _settings.IsCodexSelected;
+        bool agy = _settings.IsAntigravitySelected;
+        bool showCli = _settings.IsCliSelected;
         if (_cliCard is not null)
             _cliCard.Visibility = showCli ? Visibility.Visible : Visibility.Collapsed;
         if (showCli)
         {
             _suppressUiEvents = true;
             if (_cliSectionTitle is not null)
-                _cliSectionTitle.Text = "Codex CLI · ChatGPT sign-in";
+                _cliSectionTitle.Text = agy ? "Antigravity CLI · Google sign-in" : "Codex CLI · ChatGPT sign-in";
             if (_cliOverrideBox is not null)
-                _cliOverrideBox.Text = _settings.CodexPath;
+                _cliOverrideBox.Text = _settings.SelectedCliPath;
             if (_cliHintText is not null)
-                _cliHintText.Text = "Leave blank to detect codex.exe. Run codex login and choose Sign in with ChatGPT if needed.";
+                _cliHintText.Text = agy
+                    ? "Leave blank to detect agy.exe. Run agy login in a terminal to sign in with Google, then re-check."
+                    : "Leave blank to detect codex.exe. Run codex login and choose Sign in with ChatGPT if needed.";
             _suppressUiEvents = false;
             RefreshCliStatus();
         }
 
-        if (_settings.IsCodexSelected)
+        if (showCli)
         {
-            string currentSub = CodexCLI.ParseModelId(_settings.Model)?.Submodel ?? "";
+            string provider = _settings.SelectedProviderId;
+            string title = _settings.SelectedCliTitle;
+            string currentSub = _settings.SelectedModelName;
             var subBox = new TextBox
             {
                 Text = currentSub,
@@ -529,14 +541,15 @@ public sealed class SettingsWindowController : IDisposable
                 BorderBrush = BrandColors.SectionBorder,
                 Padding = new Thickness(8, 5, 8, 5),
                 MinWidth = 220,
-                ToolTip = "Leave blank to use Codex's default model"
+                ToolTip = "Leave blank to use the CLI default model"
             };
             subBox.TextChanged += (_, _) =>
             {
+                if (provider != _settings.SelectedProviderId) return;
                 string sub = subBox.Text.Trim();
                 _settings.Model = string.IsNullOrEmpty(sub)
-                    ? AppSettings.CodexProviderId
-                    : $"codex/{sub}";
+                    ? provider
+                    : AppSettings.MakeModelId(provider, sub);
             };
             _providerHost.Children.Add(MakeRow("Model override", subBox));
             var list = new Button { Content = "List available models", HorizontalAlignment = HorizontalAlignment.Left,
@@ -546,35 +559,86 @@ public sealed class SettingsWindowController : IDisposable
                 MaxHeight = 150, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var test = new Button { Content = "Test connection", Margin = new Thickness(0, 4, 8, 4),
                 Padding = list.Padding, ToolTip = "Send a short test prompt without any screen data" };
+            var vision = new Button { Content = "Test vision", Margin = test.Margin,
+                Padding = list.Padding, ToolTip = "Send a generated image of six digits without capturing your desktop" };
             var buttons = new WrapPanel();
             buttons.Children.Add(test);
+            if (agy) buttons.Children.Add(vision);
             buttons.Children.Add(list);
-            test.Click += async (_, _) =>
+            test.Click += async (_, _) => await CheckAsync(false);
+            vision.Click += async (_, _) => await CheckAsync(true);
+            async System.Threading.Tasks.Task CheckAsync(bool useImage)
             {
-                string path = _settings.CodexPath, model = _settings.Model, effort = _settings.Effort;
-                test.IsEnabled = list.IsEnabled = false;
+                string path = _settings.SelectedCliPath, model = _settings.Model, effort = _settings.Effort;
+                vision.IsEnabled = test.IsEnabled = list.IsEnabled = false;
                 models.Visibility = Visibility.Visible;
-                models.Text = "Testing codex with a short prompt…";
-                try { models.Text = await CodexCLI.TestConnectionAsync(path, model, effort); }
+                models.Text = useImage ? "Checking a generated image. Your desktop stays private…" : $"Testing {title} with a short prompt…";
+                try
+                {
+                    models.Text = useImage ? await AntigravityVisionCheck.RunAsync(path, model)
+                        : agy ? await AntigravityCLI.TestConnectionAsync(path, model)
+                        : await CodexCLI.TestConnectionAsync(path, model, effort);
+                    _recheckCli();
+                }
                 catch (Exception ex) { models.Text = ex.Message; }
                 finally
                 {
-                    if (_settings.Model != model || _settings.CodexPath != path || _settings.Effort != effort)
+                    if (_settings.Model != model || _settings.SelectedCliPath != path || _settings.Effort != effort)
                         models.Text = "Settings changed. Test the new selection.";
-                    test.IsEnabled = list.IsEnabled = true;
+                    vision.IsEnabled = test.IsEnabled = list.IsEnabled = true;
                 }
+            }
+            var choices = new ComboBox { Visibility = Visibility.Collapsed, MinWidth = 220,
+                HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 4) };
+            string? loadedPath = null;
+            choices.SelectionChanged += (_, _) =>
+            {
+                if (choices.SelectedItem is not string slug || provider != _settings.SelectedProviderId) return;
+                if (loadedPath != _settings.SelectedCliPath)
+                {
+                    choices.Visibility = Visibility.Collapsed;
+                    models.Text = "The CLI path changed. List models again.";
+                    models.Visibility = Visibility.Visible;
+                    return;
+                }
+                subBox.Text = choices.SelectedIndex == 0 ? "" : slug;
             };
             list.Click += async (_, _) =>
             {
-                test.IsEnabled = list.IsEnabled = false;
+                vision.IsEnabled = test.IsEnabled = list.IsEnabled = false;
                 models.Visibility = Visibility.Visible;
-                models.Text = "Checking your Codex account…";
-                try { models.Text = await CodexCLI.AvailableModelsAsync(_settings.CodexPath); }
+                choices.Visibility = Visibility.Collapsed;
+                string path = _settings.SelectedCliPath;
+                models.Text = $"Checking {title} models…";
+                try
+                {
+                    string result = agy ? await AntigravityCLI.AvailableModelsAsync(path)
+                        : await CodexCLI.AvailableModelsAsync(path);
+                    if (path != _settings.SelectedCliPath || provider != _settings.SelectedProviderId)
+                    {
+                        models.Text = "Settings changed. List models again.";
+                        return;
+                    }
+                    loadedPath = path;
+                    choices.ItemsSource = result.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Prepend("Account default").ToList();
+                    choices.SelectedItem = subBox.Text.Length == 0 ? "Account default" : subBox.Text;
+                    choices.Visibility = Visibility.Visible;
+                    models.Visibility = Visibility.Collapsed;
+                    choices.IsDropDownOpen = true;
+                }
                 catch (Exception ex) { models.Text = ex.Message; }
-                finally { test.IsEnabled = list.IsEnabled = true; }
+                finally { vision.IsEnabled = test.IsEnabled = list.IsEnabled = true; }
             };
             _providerHost.Children.Add(buttons);
+            _providerHost.Children.Add(choices);
             _providerHost.Children.Add(models);
+
+            if (agy)
+            {
+                _privacyFooter.Text = "Uses your signed-in Antigravity account. Antigravity receives your instructions, visible controls and any screenshots allowed under Behavior. Auto sends images when needed. Choose Never for text only.";
+                return;
+            }
 
             var effortCombo = new ComboBox { MinWidth = 140, ItemsSource = new[] { "low", "medium", "high" }, SelectedItem = _settings.Effort };
             effortCombo.SelectionChanged += (_, _) => { if (effortCombo.SelectedItem is string ef) _settings.Effort = ef; };
