@@ -27,7 +27,7 @@ Security problems: please don't open an issue; see SECURITY.md.
 
 - Freefall version or commit:
 - Windows version, display count and scaling:
-- AI provider (Codex CLI, Antigravity CLI, OpenAI, OpenRouter or Groq):
+- AI provider (Codex CLI, Antigravity CLI, OpenAI, Google Gemini, OpenRouter or Groq):
 - Model as shown in Settings:
 - Codex or Antigravity CLI version, if applicable:
 - App you were controlling:

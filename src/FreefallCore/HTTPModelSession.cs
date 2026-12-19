@@ -441,7 +441,7 @@ public sealed class HTTPModelSession : IClaudeSessioning, IDisposable
         CancellationToken ct = default)
     {
         if (config.EndpointValidationError() is { } problem &&
-            (modelsUrl is null || problem != HTTPModelSessionError.MissingApiKey(config.ProviderName)))
+            (modelsUrl is null || modelsUrl.AbsoluteUri == GeminiModels.Catalog || problem != HTTPModelSessionError.MissingApiKey(config.ProviderName)))
         {
             throw new ModelListingError(problem.ErrorDescription);
         }
@@ -450,6 +450,33 @@ public sealed class HTTPModelSession : IClaudeSessioning, IDisposable
         using var client = CreateEphemeralClient(messageHandler, out _);
         TimeSpan timeout = TimeSpan.FromSeconds(15);
 
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+        Uri page = initialUri;
+        while (true)
+        {
+            var data = await FetchModelPageAsync(client, config, factory, page, timeout, ct).ConfigureAwait(false);
+            if (HTTPModelWire.ModelNamesInListBody(data) is not { } batch)
+                throw new ModelListingError($"{config.ProviderName} sent a model list Freefall couldn't read. Type the model name instead.");
+            names.UnionWith(batch);
+            if (initialUri.AbsoluteUri != GeminiModels.Catalog) break;
+            using var body = JsonDocument.Parse(data);
+            if (body.RootElement.ValueKind != JsonValueKind.Object ||
+                !body.RootElement.TryGetProperty("nextPageToken", out var token) ||
+                token.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(token.GetString())) break;
+            string next = token.GetString()!;
+            if (!seenTokens.Add(next))
+                throw new ModelListingError("Google returned a repeated page of models. Please refresh the list.");
+            // A server-supplied cursor is never interpreted as a URL or host.
+            page = new Uri(GeminiModels.Catalog + "&pageToken=" + Uri.EscapeDataString(next));
+        }
+        return names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ThenBy(n => n, StringComparer.Ordinal).ToArray();
+    }
+
+    private static async Task<byte[]> FetchModelPageAsync(HttpClient client, HTTPModelConfig config,
+        Func<Uri, HttpMethod, bool, HttpRequestMessage> factory, Uri initialUri,
+        TimeSpan timeout, CancellationToken ct)
+    {
         HttpResponseMessage response;
         Uri finalUri;
         try
@@ -492,16 +519,7 @@ public sealed class HTTPModelSession : IClaudeSessioning, IDisposable
                 throw new ModelListingError(HTTPModelErrors.ListingMessage(status, body, finalUri, config));
             }
 
-            if (HTTPModelWire.ModelNamesInListBody(data) is not { } names)
-            {
-                throw new ModelListingError($"{config.ProviderName} sent a model list Freefall couldn't read. Type the model name instead.");
-            }
-
-            return names
-                .Distinct(StringComparer.Ordinal)
-                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(n => n, StringComparer.Ordinal)
-                .ToArray();
+            return data;
         }
     }
 

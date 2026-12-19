@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using Freefall.App;
 using Freefall.Contracts;
 using Freefall.SystemServices;
@@ -141,7 +144,7 @@ public sealed class SettingsAndSecretsTests
 
             var sections = s2.ModelMenuSections();
             AssertEx.True(sections.Any(sec => sec.Title == "Codex CLI"));
-            AssertEx.Equal(5, sections.Count);
+            AssertEx.Equal(6, sections.Count);
             AssertEx.True(sections.Any(sec => sec.Title == "OpenAI"));
 
             // Readiness across providers
@@ -261,13 +264,13 @@ public sealed class SettingsAndSecretsTests
         {
             string path = Path.Combine(dir, "settings.json");
             File.WriteAllText(path, """
-                {"Model":"gemini/anything","HasCompletedOnboarding":true,"ProviderModels":{"gemini":"anything","groq":"openai/gpt-oss-120b"}}
+                {"Model":"ollama/anything","HasCompletedOnboarding":true,"ProviderModels":{"ollama":"anything","groq":"openai/gpt-oss-120b"}}
                 """);
             var settings = new AppSettings(path);
             AssertEx.Equal("codex", settings.Model);
             AssertEx.False(settings.HasCompletedOnboarding);
-            AssertEx.Equal("", settings.SavedModel("gemini"));
-            foreach (string model in new[] { "haiku", "sonnet", "opus", "gemini/m", "ollama/m", "groq/", "unknown" })
+            AssertEx.Equal("", settings.SavedModel("ollama"));
+            foreach (string model in new[] { "haiku", "sonnet", "opus", "gemini/gemini-embedding-001", "ollama/m", "groq/", "unknown" })
             {
                 AssertEx.False(AppSettings.IsSupportedModel(model));
                 AssertEx.NotNull(new DebugOptions(["--model", model]).Problem);
@@ -276,7 +279,7 @@ public sealed class SettingsAndSecretsTests
             AssertEx.Equal("groq/openai/gpt-oss-120b", settings.Model);
             AssertEx.Equal("openai/gpt-oss-120b", settings.SelectedModelName);
             AssertEx.Equal(ScreenshotPolicy.Never, settings.ToAgentSettings().ScreenshotPolicy);
-            AssertEx.Equal(5, settings.ModelMenuSections().Count);
+            AssertEx.Equal(6, settings.ModelMenuSections().Count);
         }
         finally { TestTemp.DeleteDir(dir); }
     }
@@ -294,6 +297,96 @@ public sealed class SettingsAndSecretsTests
             AssertEx.Equal("broken", File.ReadAllText(path));
         }
         finally { TestTemp.DeleteDir(dir); }
+    }
+
+    [Fact]
+    public void GeminiRemembersTheFullCatalogAndOnlyOffersChatModelsForTasks()
+    {
+        string dir = TestTemp.CreateDir("gemini-settings");
+        try
+        {
+            string path = Path.Combine(dir, "settings.json");
+            var settings = new AppSettings(path);
+            settings.SelectProvider("gemini");
+            AssertEx.Equal(ModelPreset.Gemini.DefaultModel, settings.SelectedModelName);
+            settings.SetGeminiCatalog(["gemini-future", "gemini-embedding-001", "gemini-live-1"]);
+            settings.Model = AppSettings.MakeModelId("gemini", "models/gemini-future");
+            AssertEx.True(settings.IsAiReady(id => id == "gemini", new ClaudeStatus()));
+            settings.SelectProvider("agy");
+            var restored = new AppSettings(path);
+            restored.SelectProvider("gemini");
+            AssertEx.Equal("gemini/gemini-future", restored.Model);
+            AssertEx.Equal(3, restored.GeminiCatalog.Count);
+            var choice = restored.ModelMenuSections().Single(s => s.Title == "Google Gemini").Choices.Single();
+            AssertEx.Equal(restored.Model, choice.Id);
+            AssertEx.Equal(ScreenshotPolicy.Auto, restored.ToAgentSettings().ScreenshotPolicy);
+            restored.SetImageMode(ProviderImageMode.Never, ModelPreset.Gemini);
+            AssertEx.Equal(ScreenshotPolicy.Never, restored.ToAgentSettings().ScreenshotPolicy);
+            AssertEx.Equal(ScreenshotPolicy.Auto, restored.ToAgentSettings("agy").ScreenshotPolicy);
+            AssertEx.Equal("FREEFALL_GEMINI_API_KEY", APIKeyStore.EnvironmentVariable("gemini"));
+        }
+        finally { TestTemp.DeleteDir(dir); }
+    }
+
+    private static IEnumerable<T> FindControls<T>(DependencyObject parent) where T : DependencyObject
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+        {
+            if (child is T control) yield return control;
+            foreach (var nested in FindControls<T>(child)) yield return nested;
+        }
+    }
+
+    [Fact]
+    public void GeminiPickerShowsTheEntireCatalogAndCanSwitchChatModels()
+    {
+        var settings = new AppSettings(inMemory: true);
+        settings.SelectProvider("gemini");
+        var setup = new Freefall.UI.ProviderSetupPanel(settings, new APIKeyStore { UsesKeychain = false },
+            ModelPreset.Gemini, compact: false, () => { });
+        var models = FindControls<ComboBox>(setup).Single(box => box.IsTextSearchEnabled && box.Items.Count > 3);
+        AssertEx.Equal(settings.GeminiCatalog.Count, models.Items.Count);
+        AssertEx.True(models.Items.OfType<ComboBoxItem>().Any(item => !item.IsEnabled &&
+            item.Content.ToString()!.Contains("embedding")));
+        models.SelectedItem = "gemini-pro-latest";
+        AssertEx.Equal("gemini/gemini-pro-latest", settings.Model);
+    }
+
+    [Fact]
+    public async Task CompactPanelStaysSmallRestoresDraftAndExpandsForApproval()
+    {
+        using var panel = new Freefall.UI.CommandPanelController(new AppSettings(inMemory: true), new APIKeyStore { UsesKeychain = false });
+        panel.Show();
+        var window = System.Windows.Application.Current.Windows.Cast<System.Windows.Window>().Single(w => w.Title == "Freefall");
+        panel.RestoreDraft("draft");
+        panel.AgentTaskStarted("review this");
+        panel.AgentPhaseChanged(AgentPhase.ThinkingInstance);
+        void Click(string name) => FindControls<Button>(window).Single(b => AutomationProperties.GetName(b) == name)
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click("Minimize to icon");
+        panel.AgentActivity("Working…");
+        panel.AgentSaid(new string('A', 500));
+        panel.AgentPhaseChanged(AgentPhase.ActingInstance);
+        window.UpdateLayout();
+        AssertEx.True(panel.IsCompact && panel.IsVisible);
+        AssertEx.True(window.ActualWidth <= 48 && window.ActualHeight <= 48);
+        Click("Restore Freefall");
+        AssertEx.False(panel.IsCompact);
+        panel.MinimizeToIcon();
+        panel.Toggle();
+        AssertEx.False(panel.IsCompact);
+        AssertEx.True(window.ActualWidth > 300);
+        AssertEx.Equal("draft", panel.Model.InputText);
+        AssertEx.Equal(2, panel.Model.Messages.Count);
+        panel.MinimizeToIcon();
+        panel.AgentPhaseChanged(AgentPhase.ConfirmingInstance);
+        var reply = panel.AgentConfirmAsync("Continue?");
+        AssertEx.False(panel.IsCompact);
+        panel.MinimizeToIcon();
+        AssertEx.False(panel.IsCompact);
+        AssertEx.False(reply.IsCompleted);
+        panel.AgentPhaseChanged(AgentPhase.IdleInstance);
+        AssertEx.False(await reply);
     }
 
     [Fact]

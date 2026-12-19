@@ -43,7 +43,7 @@ internal static class LatencyBench
 
         if (models.Count == 0 || models.Any(m => !AppSettings.IsSupportedModel(m)))
         {
-            Console.Error.WriteLine("Benchmark models must use codex, agy, openai/, openrouter/ or groq/.");
+            Console.Error.WriteLine("Benchmark models must use codex, agy, openai/, gemini/, openrouter/ or groq/.");
             return 2;
         }
         Console.WriteLine("Freefall latency bench");

@@ -204,7 +204,8 @@ public static class CodexCLI
     internal static Dictionary<string, string> LoginEnvironment(IReadOnlyDictionary<string, string>? source = null)
     {
         var env = ClaudeCLI.SanitizedEnvironment(source);
-        foreach (string name in new[] { "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "GROQ_API_KEY", "OPENROUTER_API_KEY" })
+        foreach (string name in new[] { "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+                     "GROQ_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY" })
             env.Remove(name);
         return env;
     }

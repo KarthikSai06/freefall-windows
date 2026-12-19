@@ -40,7 +40,7 @@ internal static class DryRun
         }
         else
         {
-            Console.Error.WriteLine("Unknown model. Use codex, agy, openai/<model>, openrouter/<model> or groq/<model>.");
+            Console.Error.WriteLine("Unknown model. Use codex, agy, openai/<model>, gemini/<model>, openrouter/<model> or groq/<model>.");
             return 2;
         }
 

@@ -167,7 +167,7 @@ public sealed class HTTPModelConfigAndHistoryTests
         AssertEx.Equal("qwen3.6:27b-q4_K_M", TransportFixtures.Ollama.DefaultModel);
         AssertEx.Equal("Other Anthropic-compatible API", TransportFixtures.Custom.Title);
         AssertEx.SequenceEqual(
-            new[] { "openai", "openrouter", "groq" }, ModelPreset.All.Select(p => p.Id));
+            new[] { "openai", "gemini", "openrouter", "groq" }, ModelPreset.All.Select(p => p.Id));
         AssertEx.Null(ModelPreset.PresetFor(new Uri("https://api.minimax.io/anthropic/"), ModelBackend.AnthropicApi));
         AssertEx.Null(ModelPreset.PresetFor(new Uri("https://gateway.example.org"), ModelBackend.AnthropicApi));
         AssertEx.SequenceEqual(

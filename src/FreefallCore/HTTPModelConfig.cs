@@ -606,6 +606,19 @@ public sealed record ModelPreset : IEquatable<ModelPreset>
         reasoningEffort: "low",
         setupNote: "Use an OpenAI API key with billing enabled. Model access depends on your project.");
 
+    public static readonly ModelPreset Gemini = new(
+        id: "gemini",
+        title: "Google Gemini",
+        backend: ModelBackend.OpenAI,
+        baseUrl: GeminiModels.Endpoint,
+        defaultModel: "gemini-flash-lite-latest",
+        models: GeminiModels.Bundled,
+        needsApiKey: true,
+        keyPageUrl: "https://aistudio.google.com/apikey",
+        modelsUrl: GeminiModels.Catalog,
+        reasoningEffort: "low",
+        setupNote: "Use a Google AI Studio API key. The full catalog includes specialized models, shown in gray. Choose a chat model for desktop tasks.");
+
     public static readonly ModelPreset Groq = new(
         id: "groq",
         title: "Groq",
@@ -621,7 +634,7 @@ public sealed record ModelPreset : IEquatable<ModelPreset>
 
     public static readonly IReadOnlyList<ModelPreset> All = new[]
     {
-        OpenAI, OpenRouter, Groq
+        OpenAI, Gemini, OpenRouter, Groq
     };
 
     public static ModelPreset? Preset(string id) =>
@@ -633,6 +646,7 @@ public sealed record ModelPreset : IEquatable<ModelPreset>
 
     public bool SupportsChat(string model)
     {
+        if (Id == "gemini") return GeminiModels.SupportsChat(model);
         string id = model.Trim().ToLowerInvariant();
         if (id.Length == 0 || id.Contains("whisper") || id.Contains("tts") || id.Contains("embedding") ||
             id.Contains("transcribe") || id.Contains("moderation") || id.Contains("prompt-guard") ||
@@ -657,6 +671,9 @@ public sealed record ModelPreset : IEquatable<ModelPreset>
         string? baseUrl = null)
     {
         string chosenModel = model ?? DefaultModel;
+        if (Id == "gemini") chosenModel = GeminiModels.Normalize(chosenModel);
+        bool omitEffort = (Id == "groq" && chosenModel.StartsWith("llama-", StringComparison.OrdinalIgnoreCase))
+            || (Id == "gemini" && !chosenModel.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase));
         return new HTTPModelConfig(
             backend: Backend,
             baseUrl: baseUrl ?? BaseUrl,
@@ -664,7 +681,7 @@ public sealed record ModelPreset : IEquatable<ModelPreset>
             apiKey: Backend == ModelBackend.Ollama ? "" : apiKey,
             systemPrompt: systemPrompt,
             apiKeyHeader: ApiKeyHeader,
-            reasoningEffort: Id == "groq" && chosenModel.StartsWith("llama-", StringComparison.OrdinalIgnoreCase) ? null : ReasoningEffort,
+            reasoningEffort: omitEffort ? null : ReasoningEffort,
             sendsImages: !IsTextOnly(chosenModel),
             extraHeaders: ExtraHeaders);
     }
@@ -741,7 +758,7 @@ public sealed class HTTPModelSessionError : Exception, IEquatable<HTTPModelSessi
         HTTPModelSessionErrorKind.InsecureBaseUrl =>
             $"The {provider} base URL uses http://, which would send your API key unencrypted. Use https:// (or remove the key for a server that doesn't need one) in Freefall Settings.",
         HTTPModelSessionErrorKind.UnsupportedBackend =>
-            "This provider can't be used over HTTP. Choose an API provider (MiniMax, DeepSeek, Kimi, OpenRouter, OpenAI, Gemini, Groq, Anthropic, Ollama, LM Studio or another compatible API) in Freefall Settings.",
+            "This provider can't be used over HTTP. Choose OpenAI, Google Gemini, OpenRouter or Groq in Freefall Settings.",
         _ => "Check Freefall Settings."
     };
 

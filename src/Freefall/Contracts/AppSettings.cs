@@ -190,7 +190,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         set
         {
             if (!IsSupportedModel(value))
-                throw new ArgumentException("Choose Codex, Antigravity, OpenAI, OpenRouter or Groq.", nameof(value));
+                throw new ArgumentException("Choose Codex, Antigravity, OpenAI, Gemini, OpenRouter or Groq.", nameof(value));
             if (_model == value) return;
             _model = value;
             RememberModel(value);
@@ -321,7 +321,8 @@ public sealed class AppSettings : INotifyPropertyChanged
 
     public static bool IsSupportedModel(string? id) =>
         AntigravityCLI.IsAntigravityModel(id) || CodexCLI.IsCodexModel(id) ||
-        (id is not null && ParseModelId(id) is { } parsed && !string.IsNullOrWhiteSpace(parsed.Model));
+        (id is not null && ParseModelId(id) is { } parsed && !string.IsNullOrWhiteSpace(parsed.Model) &&
+         (parsed.PresetId != "gemini" || GeminiModels.SupportsChat(parsed.Model)));
 
     public string SelectedProviderId => ApiPreset?.Id ?? (IsAntigravitySelected ? AntigravityProviderId : CodexProviderId);
 
@@ -387,10 +388,21 @@ public sealed class AppSettings : INotifyPropertyChanged
         if (slash <= 0) return null;
         string prefix = modelId[..slash];
         if (ModelPreset.Preset(prefix) is null) return null;
-        return (prefix, modelId[(slash + 1)..]);
+        string name = modelId[(slash + 1)..];
+        return (prefix, prefix == "gemini" ? GeminiModels.Normalize(name) : name);
     }
 
-    public static string MakeModelId(string presetId, string model) => $"{presetId}/{model}";
+    public static string MakeModelId(string presetId, string model) =>
+        $"{presetId}/{(presetId == "gemini" ? GeminiModels.Normalize(model) : model)}";
+
+    private IReadOnlyList<string>? _geminiCatalog;
+    public IReadOnlyList<string> GeminiCatalog => _geminiCatalog ?? ModelPreset.Gemini.Models;
+
+    internal void SetGeminiCatalog(IReadOnlyList<string>? models)
+    {
+        _geminiCatalog = models is { Count: > 0 } ? models.ToArray() : null;
+        SaveOnly();
+    }
 
     public void SelectProvider(string providerId)
     {
@@ -410,6 +422,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         if (preset is null) return;
         string savedModel = SavedModel(preset.Id);
         string chosen = !string.IsNullOrEmpty(savedModel) ? savedModel : preset.DefaultModel;
+        if (preset == ModelPreset.Gemini && !preset.SupportsChat(chosen)) chosen = preset.DefaultModel;
         Model = MakeModelId(preset.Id, chosen);
     }
 
@@ -453,7 +466,8 @@ public sealed class AppSettings : INotifyPropertyChanged
             string saved = SavedModel(preset.Id);
             if (!string.IsNullOrWhiteSpace(saved) && !names.Contains(saved))
                 names.Add(saved);
-            foreach (var suggested in preset.Models)
+            var suggestions = preset == ModelPreset.Gemini ? GeminiCatalog.Where(preset.SupportsChat) : preset.Models;
+            foreach (var suggested in suggestions)
             {
                 if (!names.Contains(suggested))
                     names.Add(suggested);
@@ -549,6 +563,7 @@ public sealed class AppSettings : INotifyPropertyChanged
                 ProviderBaseUrls = _providerBaseUrls,
                 ProviderImageModes = _providerImageModes,
                 ProviderModels = _providerModels,
+                GeminiCatalog = _geminiCatalog,
                 Effort = _effort,
                 MouseSpeed = _mouseSpeed.ToString(),
                 ScreenshotPolicy = _screenshotPolicy.ToString(),
@@ -591,10 +606,13 @@ public sealed class AppSettings : INotifyPropertyChanged
             if (dto.ProviderImageModes is not null)
                 _providerImageModes = dto.ProviderImageModes.Where(p => ModelPreset.Preset(p.Key) is not null)
                     .ToDictionary();
+            if (dto.GeminiCatalog is { Count: > 0 })
+                _geminiCatalog = dto.GeminiCatalog.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToArray();
             if (dto.ProviderModels is not null)
                 _providerModels = dto.ProviderModels.Where(p => p.Key == CodexProviderId
                     ? CodexCLI.IsCodexModel(p.Value)
                     : p.Key == AntigravityProviderId ? AntigravityCLI.IsAntigravityModel(p.Value)
+                    : p.Key == "gemini" ? !string.IsNullOrWhiteSpace(p.Value) && GeminiModels.SupportsChat(p.Value)
                     : ModelPreset.Preset(p.Key) is not null && !string.IsNullOrWhiteSpace(p.Value)).ToDictionary();
             RememberModel(_model);
             if (supported && !string.IsNullOrWhiteSpace(dto.Effort)) _effort = dto.Effort;
@@ -630,6 +648,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         public Dictionary<string, string>? ProviderBaseUrls { get; set; }
         public Dictionary<string, string>? ProviderImageModes { get; set; }
         public Dictionary<string, string>? ProviderModels { get; set; }
+        public IReadOnlyList<string>? GeminiCatalog { get; set; }
         public string? Effort { get; set; }
         public string? MouseSpeed { get; set; }
         public string? ScreenshotPolicy { get; set; }

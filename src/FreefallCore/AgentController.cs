@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -506,6 +507,16 @@ public sealed class AgentController : IActionExecutorDelegate
         {
             var current = _settings();
             long started = Stopwatch.GetTimestamp();
+            bool reportVision = AntigravityCLI.IsAntigravityModel(current.Model)
+                || current.Model.StartsWith("gemini/", StringComparison.Ordinal);
+            string? instruction = outgoing.Kind switch
+            {
+                OutgoingKind.Task => _unsentTaskInstruction,
+                OutgoingKind.Steer => _pendingSteer,
+                _ => null
+            };
+            if (reportVision && current.ScreenshotPolicy == ScreenshotPolicy.Auto && RequestsVisualContext(instruction))
+                wantScreenshot = true;
             bool upFront = ScreenshotUpFront(current.ScreenshotPolicy, wantScreenshot);
             ScreenObservation observation;
             if (upFront || current.ScreenshotPolicy == ScreenshotPolicy.Never)
@@ -520,11 +531,30 @@ public sealed class AgentController : IActionExecutorDelegate
                     NeedsScreenshot(policy, modelAsked: false, candidate, threshold));
             }
             if (generation != _generation) return;
-            if (current.ScreenshotPolicy == ScreenshotPolicy.Never)
-                observation.ScreenshotJpeg = null;
+            // A monitor switch can invalidate the frame during capture. Retry a requested frame
+            // once, with fresh control coordinates, while this turn is still active and allowed.
+            if (reportVision && upFront && observation.ScreenshotJpeg is not { Length: > 0 })
+            {
+                await Task.Delay(100);
+                if (generation != _generation) return;
+                if (_settings().ScreenshotPolicy != ScreenshotPolicy.Never)
+                    observation = await _perception.ObserveAsync(true);
+                if (generation != _generation) return;
+            }
+            // Never also applies if the user disabled screenshots while capture was running.
+            bool disabled = current.ScreenshotPolicy == ScreenshotPolicy.Never || _settings().ScreenshotPolicy == ScreenshotPolicy.Never;
+            if (disabled) observation.ScreenshotJpeg = null;
 
+            string vision = "";
+            if (reportVision)
+            {
+                vision = disabled ? "Screenshots disabled in Freefall Settings. Use screen text only."
+                    : observation.ScreenshotJpeg is { Length: > 0 } ? "Current screenshot attached. Use this image only."
+                    : upFront || !observation.ScreenRecordingAvailable ? "Windows capture failed. Use screen text only for this turn."
+                    : "Screenshot available on request. If you need to see the display, reply with only `look screenshot`.";
+            }
             int perceptionMs = ElapsedMsSince(started);
-            Send(outgoing, observation, perceptionMs);
+            Send(outgoing, observation, perceptionMs, vision);
         }
         catch (Exception ex)
         {
@@ -533,7 +563,20 @@ public sealed class AgentController : IActionExecutorDelegate
         }
     }
 
-    private void Send(Outgoing outgoing, ScreenObservation observation, int perceptionMs)
+    // Only match the user's current instruction. Screen text and previous turns cannot trigger capture.
+    internal static bool RequestsVisualContext(string? instruction)
+    {
+        if (string.IsNullOrWhiteSpace(instruction)) return false;
+        const RegexOptions flags = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+        if (Regex.IsMatch(instruction,
+            @"\b(text[ -]only|(no|never|without|don['’]?t|do not|disable|stop|avoid) ([\w-]+ ){0,4}(screen[ -]?(shots?|captures?)|images?|pictures?|photos?))\b", flags))
+            return false;
+        return Regex.IsMatch(instruction,
+            @"\b(screen[ -]?(shots?|captures?)|what (can |do )you see|what('?s| is) on (my |the |this )?screen|" +
+            @"(what does|what is|see|look at|show|describe|inspect|read|check|analy[sz]e|identify|explain|in|on) (this |that |the |my |your |current |a )*(image|picture|photo|screen|display|diagram|chart)s?)\b", flags);
+    }
+
+    private void Send(Outgoing outgoing, ScreenObservation observation, int perceptionMs, string vision)
     {
         string text;
         switch (outgoing.Kind)
@@ -572,6 +615,7 @@ public sealed class AgentController : IActionExecutorDelegate
 
         try
         {
+            if (vision.Length != 0) text = $"[Freefall vision] {vision}\n" + text;
             _session.Send(text, observation.ScreenshotJpeg, priority: null);
         }
         catch (Exception ex)

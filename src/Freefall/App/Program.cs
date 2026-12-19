@@ -15,7 +15,7 @@ namespace Freefall.App;
 
 public static class Program
 {
-    public const string Version = "0.4.1";
+    public const string Version = "0.5.0";
 
     [STAThread]
     public static int Main(string[] args)
@@ -53,6 +53,9 @@ public static class Program
                 .GetAwaiter().GetResult();
         }
 
+        if (opts.HasFlag("--check-gemini"))
+            return DebugCommands.CheckGeminiAsync(opts, AppSettings.Shared, APIKeyStore.Shared).GetAwaiter().GetResult();
+
         bool vision = opts.HasFlag("--check-agy-vision");
         if (opts.HasFlag("--check-codex") || opts.HasFlag("--check-agy") || vision)
         {
@@ -63,7 +66,7 @@ public static class Program
                 string model = opts.ModelId ?? (agy
                     ? settings.IsAntigravitySelected ? settings.Model : "agy"
                     : settings.IsCodexSelected ? settings.Model : "codex");
-                var check = vision ? AntigravityVisionCheck.RunAsync(settings.AntigravityPath, model)
+                var check = vision ? AntigravityVisionCheck.RunAsync(settings.AntigravityPath, model, retest: opts.HasFlag("--retest"))
                     : agy ? AntigravityCLI.TestConnectionAsync(settings.AntigravityPath, model)
                     : CodexCLI.TestConnectionAsync(settings.CodexPath, model, settings.Effort);
                 Console.WriteLine(check.GetAwaiter().GetResult());
@@ -155,7 +158,7 @@ public static class Program
 
         if (args.Length != 0)
         {
-            Console.Error.WriteLine("Choose --version, --check-codex, --check-agy, --check-agy-vision, --list-models, --dry-run, --run-task, --dump-screen, --screenshot, --act, --bench, --mcp or --panel-snapshot.");
+            Console.Error.WriteLine("Choose --version, --check-codex, --check-gemini, --check-agy, --check-agy-vision, --list-models, --dry-run, --run-task, --dump-screen, --screenshot, --act, --bench, --mcp or --panel-snapshot.");
             return 2;
         }
 
@@ -220,6 +223,7 @@ public static class Program
         using var panel = new CommandPanelController(settings, keys);
         panel.DebugSnapshot($"{prefix}-idle.png", "idle");
         panel.DebugSnapshot($"{prefix}-details.png", "details");
+        panel.DebugSnapshot($"{prefix}-compact.png", "compact");
         panel.Hide();
 
         using var settingsWin = new SettingsWindowController(
@@ -233,7 +237,7 @@ public static class Program
             settings, keys, perms, () => new ClaudeStatus { Detail = "Not checked in snapshot" }, () => { });
         onboarding.DebugSnapshot($"{prefix}-onboarding.png", AppSettings.MakeModelId("openai", ModelPreset.OpenAI.DefaultModel));
 
-        Console.WriteLine($"Wrote 8 panel snapshots with prefix {prefix}");
+        Console.WriteLine($"Wrote {6 + ModelPreset.All.Count} panel snapshots with prefix {prefix}");
         return 0;
     }
 }

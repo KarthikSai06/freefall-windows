@@ -51,6 +51,7 @@ public sealed class HTTPModelOpenAIConfigTests
         {
             ["openrouter"] = ("https://openrouter.ai/api/v1/messages", false, true),
             ["openai"] = ("https://api.openai.com/v1/chat/completions", false, true),
+            ["gemini"] = ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", false, true),
             ["groq"] = ("https://api.groq.com/openai/v1/chat/completions", false, true),
         };
 
@@ -321,6 +322,40 @@ public sealed class HTTPModelOpenAIConfigTests
         AssertEx.Null(ModelPreset.PresetFor(new Uri("http://localhost:11434"), ModelBackend.Ollama));
     }
 
+    private sealed class GooglePages : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            AssertEx.Equal(Key, HeaderValue(request, "x-goog-api-key"));
+            AssertEx.Null(request.Headers.Authorization);
+            string cursor = Calls++ == 0 ? "" : "&pageToken=a%2Fb%2Bc";
+            AssertEx.Equal(GeminiModels.Catalog + cursor, request.RequestUri?.AbsoluteUri);
+            var json = Calls == 1
+                ? """{"models":[{"name":"models/gemini-future"},{"name":"models/gemini-embedding-001"}],"nextPageToken":"a/b+c"}"""
+                : """{"models":[{"name":"models/gemini-future"},{"name":"models/gemma-latest"}]}""";
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                { RequestMessage = request, Content = new StringContent(json) });
+        }
+    }
+
+    [Fact]
+    public async Task GeminiListsEveryPageWithoutLosingSpecializedModels()
+    {
+        var preset = ModelPreset.Gemini;
+        using var pages = new GooglePages();
+        var config = preset.MakeConfig(model: "models/gemini-future", apiKey: Key);
+        var models = await HTTPModelSession.ListModelsAsync(config, preset.ModelsUrl, pages);
+        AssertEx.Equal(2, pages.Calls);
+        AssertEx.SequenceEqual(new[] { "gemini-embedding-001", "gemini-future", "gemma-latest" }, models);
+        AssertEx.True(config.SendsImages);
+        AssertEx.Equal("gemini-future", config.Model);
+        AssertEx.True(preset.SupportsChat(config.Model));
+        AssertEx.False(preset.SupportsChat(models[0]));
+        AssertEx.Null(preset.MakeConfig("gemma-latest").ReasoningEffort);
+        AssertEx.False(CodexCLI.LoginEnvironment(new Dictionary<string,string> { ["GEMINI_API_KEY"] = Key }).ContainsKey("GEMINI_API_KEY"));
+    }
+
     [Fact]
     public void TestPresetFlags()
     {
@@ -328,7 +363,7 @@ public sealed class HTTPModelOpenAIConfigTests
         AssertEx.Equal("low", ModelPreset.OpenAI.ReasoningEffort);
         AssertEx.Equal("low", ModelPreset.Groq.ReasoningEffort);
         AssertEx.Equal("none", TransportFixtures.Gemini.ReasoningEffort);
-        AssertEx.SequenceEqual(new[] { "openai", "groq" }, ModelPreset.All.Where(p => p.ReasoningEffort is not null).Select(p => p.Id));
+        AssertEx.SequenceEqual(new[] { "openai", "gemini", "groq" }, ModelPreset.All.Where(p => p.ReasoningEffort is not null).Select(p => p.Id));
         AssertEx.Equal(ApiKeyHeader.Bearer, TransportFixtures.Kimi.ApiKeyHeader);
         AssertEx.Equal(ApiKeyHeader.Bearer, ModelPreset.OpenRouter.ApiKeyHeader);
         AssertEx.Equal(ApiKeyHeader.XApiKey, TransportFixtures.DeepSeek.ApiKeyHeader);

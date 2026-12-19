@@ -1025,7 +1025,12 @@ public static class HTTPModelWire
         {
             var request = new HttpRequestMessage(method, uri);
             ApplyExtraHeaders(config, request);
-            if (config.Backend != ModelBackend.Ollama || modelsUrl is not null)
+            if (modelsUrl?.AbsoluteUri == GeminiModels.Catalog)
+            {
+                if (!string.IsNullOrEmpty(config.TrimmedApiKey))
+                    request.Headers.TryAddWithoutValidation("x-goog-api-key", config.TrimmedApiKey);
+            }
+            else if (config.Backend != ModelBackend.Ollama || modelsUrl is not null)
                 ApplyApiKey(config, style, uri, request);
             if (modelsUrl is null && config.Backend == ModelBackend.AnthropicApi)
                 request.Headers.TryAddWithoutValidation("anthropic-version", AnthropicVersion);

@@ -557,7 +557,7 @@ public sealed class SettingsWindowController : IDisposable
             var models = new TextBox { IsReadOnly = true, Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap,
                 Foreground = BrandColors.TextSecondary, Background = BrandColors.SectionBg, BorderThickness = new Thickness(0),
                 MaxHeight = 150, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            var test = new Button { Content = "Test connection", Margin = new Thickness(0, 4, 8, 4),
+            var test = new Button { Content = agy ? "Test text" : "Test connection", Margin = new Thickness(0, 4, 8, 4),
                 Padding = list.Padding, ToolTip = "Send a short test prompt without any screen data" };
             var vision = new Button { Content = "Test vision", Margin = test.Margin,
                 Padding = list.Padding, ToolTip = "Send a generated image of six digits without capturing your desktop" };
@@ -578,6 +578,8 @@ public sealed class SettingsWindowController : IDisposable
                     models.Text = useImage ? await AntigravityVisionCheck.RunAsync(path, model)
                         : agy ? await AntigravityCLI.TestConnectionAsync(path, model)
                         : await CodexCLI.TestConnectionAsync(path, model, effort);
+                    if (agy)
+                        models.Text += $" Task screenshots remain set to {_settings.ScreenshotPolicy} under Behavior.";
                     _recheckCli();
                 }
                 catch (Exception ex) { models.Text = ex.Message; }
@@ -636,7 +638,7 @@ public sealed class SettingsWindowController : IDisposable
 
             if (agy)
             {
-                _privacyFooter.Text = "Uses your signed-in Antigravity account. Antigravity receives your instructions, visible controls and any screenshots allowed under Behavior. Auto sends images when needed. Choose Never for text only.";
+                _privacyFooter.Text = "Uses your signed-in Antigravity account. Antigravity receives your instructions, visible controls and any screenshots allowed under Behavior. Auto includes an image for visual requests, sparse controls or a model request. Choose Never for text only.";
                 return;
             }
 

@@ -37,6 +37,15 @@ public sealed class APIKeyStore
     public static string EnvironmentVariable(string presetId) =>
         $"FREEFALL_{presetId.ToUpperInvariant().Replace('-', '_')}_API_KEY";
 
+    // Only use these for the official Google endpoint or an explicit Save action.
+    internal static (string Name, string Value)? GoogleEnvironmentKey()
+    {
+        foreach (var name in new[] { "GEMINI_API_KEY", "GOOGLE_API_KEY" })
+            if (Environment.GetEnvironmentVariable(name)?.Trim() is { Length: > 0 } value)
+                return (name, value);
+        return null;
+    }
+
     public string? EnvironmentKey(string presetId)
     {
         string? raw = Environment.GetEnvironmentVariable(EnvironmentVariable(presetId));

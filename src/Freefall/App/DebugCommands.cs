@@ -17,7 +17,7 @@ public sealed class DebugOptions
 {
     public static readonly string[] ModeFlags =
     {
-        "--check-codex", "--check-agy", "--check-agy-vision", "--bench", "--list-models", "--dry-run", "--run-task",
+        "--check-codex", "--check-gemini", "--check-agy", "--check-agy-vision", "--bench", "--list-models", "--dry-run", "--run-task",
         "--dump-screen", "--panel-snapshot", "--screenshot", "--act"
     };
 
@@ -31,7 +31,7 @@ public sealed class DebugOptions
         _args = args;
         ModelId = ValueAfter("--model", args);
         if (HasFlag("--model") && !AppSettings.IsSupportedModel(ModelId))
-            Problem = "Use --model codex, agy, openai/<model>, openrouter/<model> or groq/<model>.";
+            Problem = "Use --model codex, agy, openai/<model>, gemini/<model>, openrouter/<model> or groq/<model>.";
         if (HasFlag("--base-url") && ValueAfter("--base-url", args) is null)
             Problem = "--base-url requires a URL.";
         if (ValueAfter("--base-url", args) is { } rawBase)
@@ -77,6 +77,8 @@ public sealed class DebugOptions
         else if (BaseUrl is null)
         {
             key = keys.Key(preset.Id);
+            if (key.Length == 0 && preset == ModelPreset.Gemini)
+                key = APIKeyStore.GoogleEnvironmentKey()?.Value ?? "";
         }
         else if (preset.NeedsApiKey)
         {
@@ -121,6 +123,22 @@ internal static class DebugCommands
         Console.WriteLine($"model: {model} via {title} ({path})");
         return agy ? new AntigravitySession(() => AntigravityCLI.MakeLaunchConfig(model, settings.CustomInstructions, path))
             : new CodexSession(() => CodexCLI.MakeLaunchConfig(model, settings.Effort, settings.CustomInstructions, path));
+    }
+
+    public static async Task<int> CheckGeminiAsync(DebugOptions opts, AppSettings settings, APIKeyStore keys)
+    {
+        var model = opts.ModelId ?? (settings.ApiPreset == ModelPreset.Gemini
+            ? settings.Model : AppSettings.MakeModelId("gemini", ModelPreset.Gemini.DefaultModel));
+        if (AppSettings.ParseModelId(model)?.PresetId != "gemini")
+        {
+            Console.Error.WriteLine("Choose --model gemini/<model> for the Gemini connection check.");
+            return 2;
+        }
+        var (cfg, error) = opts.ApiModelConfig(model, settings, keys);
+        if (cfg is null) { Console.Error.WriteLine(error); return 2; }
+        var result = await HTTPModelSession.TestConnectionAsync(cfg);
+        Console.WriteLine(result.Message);
+        return result.Ok && result.FirstTokenMs.HasValue ? 0 : 1;
     }
 
     public static async Task<int> RunListModelsAsync(DebugOptions opts, string[] args, AppSettings settings, APIKeyStore keys)
@@ -265,7 +283,7 @@ internal static class DebugCommands
         }
         else
         {
-            Console.Error.WriteLine("Unknown model. Use codex, agy, openai/<model>, openrouter/<model> or groq/<model>.");
+            Console.Error.WriteLine("Unknown model. Use codex, agy, openai/<model>, gemini/<model>, openrouter/<model> or groq/<model>.");
             return 2;
         }
 

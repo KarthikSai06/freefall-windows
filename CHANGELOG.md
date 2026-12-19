@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 · 2026-12-19
+
+- Added Google Gemini API access, a cached model catalog with live refresh and the `--check-gemini` connection test.
+- Added a movable compact icon for the command bar. Click **−** or press **Ctrl+M** to keep working while Freefall runs. Approval requests reopen the conversation.
+- Updated Antigravity Auto mode to attach a current screenshot for explicit visual requests. Each turn reports image availability. Use `--check-agy-vision --retest` to verify vision before and after a text check in one session.
+
 ## 0.4.1 · 2026-12-19
 
 - Added a standalone Windows x64 executable and SHA-256 checksums for both the EXE and ZIP.

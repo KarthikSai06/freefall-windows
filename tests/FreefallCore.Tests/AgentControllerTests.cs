@@ -881,6 +881,80 @@ public sealed class AgentControllerTests
     // MARK: Screenshots
 
     [Fact]
+    public async Task AntigravityAutoSendsFreshImagesForVisualRequestsAndRetests()
+    {
+        Setup();
+        _settings = _settings with { Model = "agy/model" };
+        await StartTask("What is in this picture?");
+        AssertEx.NotNull(_session.Sent[0].Image);
+        AssertEx.Contains("Current screenshot attached", _session.SentTexts[0]);
+        _session.Reply("look\n");
+        await TestAsync.WaitUntil(() => _session.Sent.Count == 2);
+        AssertEx.Null(_session.Sent[1].Image);
+        AssertEx.Contains("available on request", _session.SentTexts[1]);
+        _session.Reply("look screenshot\n");
+        await TestAsync.WaitUntil(() => _session.Sent.Count == 3);
+        AssertEx.NotNull(_session.Sent[2].Image);
+        AssertEx.SequenceEqual(new[] { true, false, true }, _perception.Calls);
+        _session.Reply("done\n");
+        await TestAsync.WaitUntil(() => !_controller.Phase.IsBusy);
+        _controller.Submit("What do you see on my screen?", InputSource.Typed);
+        await TestAsync.WaitUntil(() => _session.Sent.Count == 4);
+        AssertEx.NotNull(_session.Sent[3].Image);
+    }
+
+    [Fact]
+    public async Task GeminiIncludesAPictureForAnExplicitRequestWithManyVisibleControls()
+    {
+        Setup();
+        _settings = _settings with { Model = "gemini/gemini-flash-latest" };
+        await StartTask("Read the digits in this image. Do not click anything.");
+        AssertEx.SequenceEqual(new[] { true }, _perception.Calls);
+        AssertEx.NotNull(_session.Sent[0].Image);
+    }
+
+    [Fact]
+    public async Task AntigravityNeverWinsEvenWhenBothUserAndModelAsk()
+    {
+        Setup();
+        _settings = _settings with { Model = "agy", ScreenshotPolicy = ScreenshotPolicy.Never };
+        await StartTask("Take a screenshot");
+        _session.Reply("look screenshot\n");
+        await TestAsync.WaitUntil(() => _session.Sent.Count == 2);
+        AssertEx.True(_session.Sent.All(t => t.Image is null));
+        AssertEx.True(_session.SentTexts.All(t => t.Contains("Screenshots disabled")));
+        AssertEx.False(AgentController.RequestsVisualContext("Do not take a screenshot"));
+        AssertEx.False(AgentController.RequestsVisualContext("Open the Pictures folder"));
+    }
+
+    [Fact]
+    public async Task AntigravityDisablingCaptureDuringObservationDropsTheImage()
+    {
+        Setup();
+        _settings = _settings with { Model = "agy" };
+        _perception.HoldNext = true;
+        _controller.Submit("Take a screenshot", InputSource.Typed);
+        await TestAsync.WaitUntil(() => _perception.IsHolding);
+        _settings = _settings with { ScreenshotPolicy = ScreenshotPolicy.Never };
+        _perception.Release();
+        await TestAsync.WaitUntil(() => _session.Sent.Count == 1);
+        AssertEx.Null(_session.Sent[0].Image);
+        AssertEx.Contains("Screenshots disabled", _session.SentTexts[0]);
+    }
+
+    [Fact]
+    public async Task AntigravityReportsFailedCaptureWithoutReusingAnOldFrame()
+    {
+        Setup();
+        _settings = _settings with { Model = "agy" };
+        _perception.ScreenRecordingAvailable = false;
+        await StartTask("Take a screen shot");
+        AssertEx.SequenceEqual(new[] { true, true }, _perception.Calls);
+        AssertEx.Null(_session.Sent[0].Image);
+        AssertEx.Contains("Windows capture failed", _session.SentTexts[0]);
+    }
+
+    [Fact]
     public async Task TestScreenshotPolicyAlways()
     {
         Setup();

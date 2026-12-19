@@ -102,9 +102,8 @@ internal sealed class ProviderSetupPanel : StackPanel
                 keyControls.Children.Add(getKeyBtn);
             }
 
-            _saveKeyBtn.Click += async (_, _) =>
+            async Task SaveKeyAsync(string val)
             {
-                string val = _keyBox.Password.Trim();
                 if (val.Length == 0) return;
                 if (!_apiKeys.SetKey(val, _preset.Id))
                 {
@@ -114,8 +113,19 @@ internal sealed class ProviderSetupPanel : StackPanel
                 _keyBox.Password = "";
                 RefreshState();
                 _onChanged();
-                await RunTestConnectionAsync();
-            };
+                if (_preset == ModelPreset.Gemini) await RefreshModelsAsync();
+                else await RunTestConnectionAsync();
+            }
+
+            _saveKeyBtn.Click += async (_, _) => await SaveKeyAsync(_keyBox.Password.Trim());
+            if (preset == ModelPreset.Gemini && apiKeys.UsesKeychain && !apiKeys.KeyIsFromEnvironment(preset.Id)
+                && APIKeyStore.GoogleEnvironmentKey()?.Name is { } variable)
+            {
+                var import = MakeSmallButton($"Save {variable}", BrandColors.SubtleButtonFill, Colors.White);
+                import.Margin = new Thickness(6, 0, 0, 0);
+                import.Click += async (_, _) => await SaveKeyAsync(Environment.GetEnvironmentVariable(variable)?.Trim() ?? "");
+                keyControls.Children.Add(import);
+            }
 
             _removeKeyBtn.Click += (_, _) =>
             {
@@ -125,6 +135,11 @@ internal sealed class ProviderSetupPanel : StackPanel
                     return;
                 }
                 _keyBox.Clear();
+                if (_preset == ModelPreset.Gemini)
+                {
+                    _settings.SetGeminiCatalog(null);
+                    PopulateModelCombo();
+                }
                 ResetResult();
                 RefreshState();
                 _onChanged();
@@ -168,6 +183,11 @@ internal sealed class ProviderSetupPanel : StackPanel
         {
             string m = _customModelBox.Text.Trim();
             if (m.Length == 0) return;
+            if (_preset == ModelPreset.Gemini && !_preset.SupportsChat(m))
+            {
+                ShowProblem("Choose a chat model. This model requires a specialized Google API.");
+                return;
+            }
             ResetResult();
             _settings.Model = AppSettings.MakeModelId(_preset.Id, m);
             PopulateModelCombo();
@@ -223,6 +243,12 @@ internal sealed class ProviderSetupPanel : StackPanel
         PopulateModelCombo();
         RefreshState();
 
+        if (preset == ModelPreset.Gemini)
+            Loaded += async (_, _) =>
+            {
+                if (_settings.ApiPreset == _preset && _apiKeys.HasKey(_preset.Id)) await RefreshModelsAsync();
+            };
+
         Unloaded += (_, _) => { _keyBox.Clear(); ResetResult(); };
     }
 
@@ -277,8 +303,19 @@ internal sealed class ProviderSetupPanel : StackPanel
 
     private void PopulateModelCombo()
     {
-        var items = new List<string>();
         string current = _settings.SelectedModelName;
+        if (_preset == ModelPreset.Gemini)
+        {
+            var catalog = _settings.GeminiCatalog;
+            var choices = new List<object> { current };
+            choices.AddRange(catalog.Where(m => m != current && _preset.SupportsChat(m)));
+            foreach (var id in catalog.Where(m => !_preset.SupportsChat(m)))
+                choices.Add(new ComboBoxItem { Content = id + "  ·  specialized", IsEnabled = false });
+            _modelCombo.ItemsSource = choices;
+            _modelCombo.SelectedItem = current;
+            return;
+        }
+        var items = new List<string>();
         if (!string.IsNullOrWhiteSpace(current)) items.Add(current);
         foreach (var m in _listedModels) if (!items.Contains(m)) items.Add(m);
         foreach (var m in _preset.Models) if (!items.Contains(m)) items.Add(m);
@@ -310,6 +347,17 @@ internal sealed class ProviderSetupPanel : StackPanel
         {
             var models = await HTTPModelSession.ListModelsAsync(cfg, _preset.ModelsUrl);
             if (request != _requestId || _settings.ApiPreset != _preset) return;
+            if (_preset == ModelPreset.Gemini)
+            {
+                if (models.Count == 0) { ShowProblem("Google returned an empty model list. Kept your previous list."); return; }
+                _settings.SetGeminiCatalog(models);
+                PopulateModelCombo();
+                bool listed = models.Contains(_settings.SelectedModelName);
+                _testResultText.Text = $"Loaded {models.Count} models ({models.Count(_preset.SupportsChat)} chat)."
+                    + (listed ? "" : " Your selected model was not listed.");
+                _testResultText.Foreground = listed ? BrandColors.GreenOk : BrandColors.TextSecondary;
+                return;
+            }
             _listedModels.Clear();
             _listedModels.AddRange(models.Where(_preset.SupportsChat));
             PopulateModelCombo();
@@ -354,7 +402,7 @@ internal sealed class ProviderSetupPanel : StackPanel
             var res = await HTTPModelSession.TestConnectionAsync(cfg);
             if (request != _requestId || _settings.ApiPreset != _preset) return;
             _testResultText.Text = res.Message;
-            _testResultText.Foreground = res.Ok ? BrandColors.GreenOk : BrandColors.ErrorRed;
+            _testResultText.Foreground = res.Ok && res.FirstTokenMs.HasValue ? BrandColors.GreenOk : BrandColors.ErrorRed;
         }
         catch (Exception ex)
         {
@@ -375,6 +423,7 @@ internal sealed class ProviderSetupPanel : StackPanel
         string model = _settings.SelectedModelName;
         if (string.IsNullOrWhiteSpace(model)) model = _preset.DefaultModel;
         string key = _apiKeys.Key(_preset.Id);
+        if (_preset.NeedsApiKey && string.IsNullOrWhiteSpace(key)) return null;
         var cfg = _preset.MakeConfig(model: model, apiKey: key, baseUrl: url.AbsoluteUri);
         var mode = _settings.ImageMode(_preset);
         return cfg with

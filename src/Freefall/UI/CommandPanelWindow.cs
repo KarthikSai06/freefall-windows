@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -32,6 +33,7 @@ namespace Freefall.UI;
 /// </summary>
 public sealed class CommandPanelController : IPanelPresenting, IDisposable
 {
+    private const double IconSize = 46.0;
     private const double PanelWidth = 640.0;
     private const double CornerRadiusPx = 18.0;
     private const double TopInset = 10.0;
@@ -47,6 +49,15 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
 
     // UI elements
     private readonly Border _chrome;
+    private readonly StackPanel _expandedContent;
+    private readonly Button _minimizeBtn;
+    private readonly Button _icon;
+    private readonly TextBlock _iconGlyph;
+    private readonly Ellipse _iconRing;
+    private PointD? _iconPosition;
+    private PointD? _restorePosition;
+    private double _restoreWidth;
+    internal bool IsCompact => _chrome.Child == _icon;
     private readonly Border _statusCircle;
     private readonly Grid _statusGlyphHost;
     private readonly TextBox _inputBox;
@@ -127,7 +138,7 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
         };
         _chrome = rootBorder;
 
-        var mainStack = new StackPanel();
+        var mainStack = _expandedContent = new StackPanel();
 
         // Top Input Row (60 px)
         var inputGrid = new Grid { Height = 60, Margin = new Thickness(14, 0, 12, 0), Background = WpfBrushes.Transparent };
@@ -138,6 +149,8 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
         inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // 1. Status glyph (30x30)
@@ -262,6 +275,61 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
         settingsBtn.Click += (_, _) => Delegate?.PanelRequestedSettings();
         Grid.SetColumn(settingsBtn, 5);
         inputGrid.Children.Add(settingsBtn);
+
+        _minimizeBtn = MakeCircleButton(30, WpfBrushes.Transparent,
+            new Rectangle { Width = 13, Height = 1.5, Fill = BrandColors.TextSecondary }, "Minimize to icon (Ctrl+M)");
+        AutomationProperties.SetName(_minimizeBtn, "Minimize to icon");
+        _minimizeBtn.Margin = new Thickness(4, 0, 0, 0);
+        _minimizeBtn.Click += (_, _) => MinimizeToIcon();
+        Grid.SetColumn(_minimizeBtn, 7);
+        inputGrid.Children.Add(_minimizeBtn);
+
+        var face = new Grid();
+        _iconGlyph = new TextBlock
+        {
+            FontSize = 21, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center, Foreground = BrandColors.AccentBrush
+        };
+        _iconRing = new Ellipse
+        {
+            Width = 37, Height = 37, StrokeThickness = 2, Stroke = BrandColors.AccentBrush,
+            StrokeDashArray = new DoubleCollection { 14, 42 },
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            RenderTransformOrigin = new WpfPoint(0.5, 0.5), RenderTransform = new RotateTransform()
+        };
+        face.Children.Add(_iconRing);
+        face.Children.Add(_iconGlyph);
+        _icon = MakeCircleButton(IconSize - 2, WpfBrushes.Transparent, face, "Restore Freefall");
+        AutomationProperties.SetName(_icon, "Restore Freefall");
+        _icon.Click += (_, _) => FocusInput();
+        var menu = new ContextMenu();
+        var restore = new MenuItem { Header = "Restore Freefall" };
+        var stop = new MenuItem { Header = "Stop task" };
+        restore.Click += (_, _) => FocusInput();
+        stop.Click += (_, _) => Delegate?.PanelRequestedStop();
+        menu.Opened += (_, _) => stop.IsEnabled = _model.Phase.IsBusy;
+        menu.Items.Add(restore);
+        menu.Items.Add(stop);
+        _icon.ContextMenu = menu;
+
+        WpfPoint? pressed = null;
+        _icon.PreviewMouseLeftButtonDown += (_, e) => pressed = e.GetPosition(_window);
+        _icon.LostMouseCapture += (_, _) => pressed = null;
+        _icon.PreviewMouseMove += (_, e) =>
+        {
+            if (pressed is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
+            var delta = e.GetPosition(_window) - start;
+            if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            // Release the button before entering the native move loop so dropping never triggers Click.
+            e.Handled = true;
+            _icon.ReleaseMouseCapture();
+            try { _window.DragMove(); }
+            catch (InvalidOperationException) { return; }
+            if (!IsCompact) return;
+            _iconPosition = new PointD(_window.Left, _window.Top);
+            ActuationWindows.ResignKeyFocus();
+        };
 
         // Allow dragging the bar by its background
         inputGrid.MouseLeftButtonDown += (_, e) =>
@@ -491,13 +559,55 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
 
     public void Toggle()
     {
-        if (IsVisible && IsKeyWindow) Hide();
+        if (!IsCompact && IsVisible && IsKeyWindow) Hide();
         else FocusInput();
+    }
+
+    internal void MinimizeToIcon()
+    {
+        if (_disposed || IsCompact || !_window.IsVisible || _model.PendingConfirmation is not null ||
+            _model.Phase is AgentPhase.Confirming) return;
+        _restorePosition = new PointD(_window.Left, _window.Top);
+        _restoreWidth = _window.Width;
+        _chrome.Child = _icon;
+        _chrome.CornerRadius = new CornerRadius(IconSize / 2);
+        RefreshCompactIcon();
+        PositionWindow();
+        _window.UpdateLayout();
+        ActuationWindows.ResignKeyFocus();
+    }
+
+    private void Expand()
+    {
+        if (!IsCompact) return;
+        _icon.ContextMenu!.IsOpen = false;
+        _chrome.Child = _expandedContent;
+        _chrome.CornerRadius = new CornerRadius(CornerRadiusPx);
+        _window.Width = _restoreWidth;
+        RefreshCompactIcon();
+        PositionWindow();
+        _window.UpdateLayout();
+        _convoScroll.ScrollToEnd();
+    }
+
+    private void RefreshCompactIcon()
+    {
+        var rotation = (RotateTransform)_iconRing.RenderTransform;
+        bool active = IsCompact && _model.Phase.IsBusy && _model.Phase is not AgentPhase.Paused;
+        _iconRing.Visibility = active ? Visibility.Visible : Visibility.Hidden;
+        rotation.BeginAnimation(RotateTransform.AngleProperty, active
+            ? new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.1)) { RepeatBehavior = RepeatBehavior.Forever } : null);
+        _iconGlyph.Text = _model.Phase switch { AgentPhase.Paused => "Ⅱ", AgentPhase.Error => "!", _ => "✦" };
+        _iconGlyph.Foreground = _model.Phase is AgentPhase.Error ? BrandColors.ErrorRed : BrandColors.AccentBrush;
+        _icon.ToolTip = _model.Phase.IsBusy ? "Restore Freefall · Drag to move · Right-click to stop"
+            : "Restore Freefall · Drag to move";
     }
 
     public void FocusInput()
     {
+        if (_disposed) return;
         Show();
+        Expand();
         if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
         _window.Activate();
         _inputBox.Focus();
@@ -512,7 +622,7 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
 
     public void ResetPosition()
     {
-        _draggedTopLeftDip = null;
+        _draggedTopLeftDip = _iconPosition = _restorePosition = null;
         if (_window.IsVisible) PositionWindow();
     }
 
@@ -554,6 +664,7 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
     public Task<bool> AgentConfirmAsync(string question)
     {
         _confirmTcs?.TrySetResult(false);
+        Expand();
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _confirmTcs = tcs;
         _confirmShownTick = Stopwatch.GetTimestamp();
@@ -569,7 +680,7 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
 
     public void DebugSnapshot(string path, string scenario)
     {
-        if (scenario == "details")
+        if (scenario is "details" or "compact")
         {
             _model.SetupHint = null;
             _model.ModelId = AppSettings.MakeModelId("openai", ModelPreset.OpenAI.DefaultModel);
@@ -584,6 +695,8 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
             _model.Phase = AgentPhase.IdleInstance;
         }
         Show();
+        if (scenario == "compact") MinimizeToIcon();
+        else Expand();
         Win32WindowHelper.RenderWindowToPng(_window, path, null);
     }
 
@@ -610,6 +723,12 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
 
     private void OnInputPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.M && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            MinimizeToIcon();
+            return;
+        }
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
@@ -706,7 +825,10 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
 
     private void PositionWindow()
     {
-        if (_hasBeenShown && _draggedTopLeftDip is { } saved)
+        if (IsCompact) _window.Width = IconSize;
+        var position = IsCompact ? _iconPosition : _restorePosition ?? _draggedTopLeftDip;
+        if (!IsCompact) _restorePosition = null;
+        if (_hasBeenShown && position is { } saved)
         {
             _window.Left = saved.X;
             _window.Top = saved.Y;
@@ -722,6 +844,13 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
         double workTop = sc.WorkingArea.Y / dpi;
         double workWidth = sc.WorkingArea.Width / dpi;
 
+        if (IsCompact)
+        {
+            _window.Left = workLeft + Math.Max(0, workWidth - IconSize - TopInset);
+            // Keep the icon clear of the target window's minimize, maximize and close buttons.
+            _window.Top = workTop + Math.Max(0, (sc.WorkingArea.Height / dpi - IconSize) / 2);
+            return;
+        }
         _window.Width = Math.Min(PanelWidth, workWidth);
         _window.Left = workLeft + Math.Max(0, (workWidth - _window.Width) / 2.0);
         _window.Top = workTop + TopInset;
@@ -770,6 +899,7 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
                 _phaseStart = Stopwatch.GetTimestamp();
                 _progressTimer.IsEnabled = _model.Phase is AgentPhase.Starting or AgentPhase.Thinking;
                 RefreshStatusGlyph();
+                RefreshCompactIcon();
                 _stopBtn.Visibility = _model.Phase.IsBusy ? Visibility.Visible : Visibility.Collapsed;
                 _modelBtn.IsEnabled = !_model.Phase.IsBusy;
                 RefreshFooter();
@@ -795,6 +925,7 @@ public sealed class CommandPanelController : IPanelPresenting, IDisposable
                 _liveTranscriptText.Visibility = string.IsNullOrWhiteSpace(_model.LiveTranscript) ? Visibility.Collapsed : Visibility.Visible;
                 break;
             case nameof(CommandPanelModel.PendingConfirmation):
+                _minimizeBtn.IsEnabled = _model.PendingConfirmation is null;
                 _confirmQuestionText.Text = _model.PendingConfirmation ?? "";
                 _confirmCard.Visibility = _model.PendingConfirmation is null ? Visibility.Collapsed : Visibility.Visible;
                 UpdateConfirmHints();
